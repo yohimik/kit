@@ -14,9 +14,9 @@ func BenchmarkShutdown(b *testing.B) {
 	for b.Loop() {
 		s := graceful.NewSubscription(b.Context(), signals)
 		signals <- os.Interrupt
-		<-s.Soft()
+		<-s.WatchSoftShutdown()
 		signals <- syscall.SIGTERM
-		<-s.Hard()
+		<-s.WatchHardShutdown()
 		s.Close()
 	}
 }
@@ -27,8 +27,8 @@ func BenchmarkShutdownCallbacks(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		s := graceful.NewSubscription(b.Context(), signals)
-		s.Soft(handler)
-		s.Hard(handler)
+		s.RegisterSoftHandler(handler)
+		s.RegisterHardHandler(handler)
 		signals <- os.Interrupt
 		signals <- syscall.SIGTERM
 		s.Wait()

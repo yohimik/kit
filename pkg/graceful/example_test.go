@@ -15,11 +15,11 @@ func ExampleNewSubscription() {
 	defer s.Close()
 
 	stopped := make(chan struct{})
-	s.Soft(func() {
+	s.RegisterSoftHandler(func() {
 		fmt.Println("stop accepting work")
 		close(stopped)
 	})
-	s.Hard(func() { fmt.Println("cancel pending work") })
+	s.RegisterHardHandler(func() { fmt.Println("cancel pending work") })
 
 	signals <- syscall.SIGTERM
 	<-stopped

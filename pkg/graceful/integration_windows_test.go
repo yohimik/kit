@@ -24,8 +24,8 @@ func TestEndToEndProcessSignals(t *testing.T) {
 	defer s.Close()
 	soft := make(chan struct{})
 	hard := make(chan struct{})
-	s.Soft(func() { close(soft) })
-	s.Hard(func() { close(hard) })
+	s.RegisterSoftHandler(func() { close(soft) })
+	s.RegisterHardHandler(func() { close(hard) })
 	for _, stage := range []<-chan struct{}{soft, hard} {
 		if ok, _, err := send.Call(syscall.CTRL_BREAK_EVENT, uintptr(os.Getpid())); ok == 0 {
 			t.Fatalf("send Ctrl+Break to test process: %v", err)

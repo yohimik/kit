@@ -19,8 +19,8 @@ func TestBroadcastAllocations(t *testing.T) {
 	signals <- os.Interrupt
 	waitForEvent(t, s.Done())
 	got := testing.AllocsPerRun(allocationRunCount, func() {
-		<-s.Soft()
-		<-s.Hard()
+		<-s.WatchSoftShutdown()
+		<-s.WatchHardShutdown()
 	})
 	if got != 0 {
 		t.Errorf("late subscriber allocated %.2f times", got)

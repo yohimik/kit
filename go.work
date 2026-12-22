@@ -9,4 +9,6 @@ use (
 	./pkg/flags/benchmarks
 	./pkg/graceful
 	./pkg/graceful/benchmarks
+	./pkg/pubsub
+	./pkg/pubsub/benchmarks
 )

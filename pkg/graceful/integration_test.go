@@ -60,7 +60,7 @@ func TestEndToEndShutdownStages(t *testing.T) {
 				signals := make(chan os.Signal, 5)
 				s := graceful.NewSubscription(t.Context(), signals)
 				defer s.Close()
-				checkPending(t, s.Interrupt(), s.Terminate(), s.Soft(), s.Hard(), s.Done())
+				checkPending(t, s.Interrupt(), s.Terminate(), s.WatchSoftShutdown(), s.WatchHardShutdown(), s.Done())
 				firstEvent, otherEvent := s.Interrupt(), s.Terminate()
 				if first == syscall.SIGTERM {
 					firstEvent, otherEvent = otherEvent, firstEvent
@@ -68,15 +68,15 @@ func TestEndToEndShutdownStages(t *testing.T) {
 				signals <- nil
 				signals <- os.Kill
 				signals <- first
-				waitForEvent(t, s.Soft())
+				waitForEvent(t, s.WatchSoftShutdown())
 				waitForEvent(t, firstEvent)
-				checkPending(t, otherEvent, s.Hard(), s.Done())
+				checkPending(t, otherEvent, s.WatchHardShutdown(), s.Done())
 
 				signals <- os.Kill
 				signals <- second
 				waitForEvent(t, s.Done())
-				waitForEvent(t, s.Hard())
-				waitForEvent(t, s.Soft())
+				waitForEvent(t, s.WatchHardShutdown())
+				waitForEvent(t, s.WatchSoftShutdown())
 				if first == second {
 					checkPending(t, otherEvent)
 				} else {
@@ -95,7 +95,7 @@ func TestEndToEndBroadcast(t *testing.T) {
 	var group sync.WaitGroup
 	for range receivers {
 		group.Go(func() {
-			for _, event := range []<-chan struct{}{s.Soft(), s.Terminate(), s.Hard(), s.Interrupt()} {
+			for _, event := range []<-chan struct{}{s.WatchSoftShutdown(), s.Terminate(), s.WatchHardShutdown(), s.Interrupt()} {
 				select {
 				case <-event:
 				case <-time.After(eventTimeout):
@@ -118,8 +118,8 @@ func TestEndToEndClosedInputDuringCleanup(t *testing.T) {
 	signals <- os.Interrupt
 	close(signals)
 	waitForEvent(t, s.Done())
-	waitForEvent(t, s.Soft())
-	checkPending(t, s.Terminate(), s.Hard())
+	waitForEvent(t, s.WatchSoftShutdown())
+	checkPending(t, s.Terminate(), s.WatchHardShutdown())
 }
 
 func TestEndToEndCancellation(t *testing.T) {
@@ -130,13 +130,13 @@ func TestEndToEndCancellation(t *testing.T) {
 	cancel()
 	waitForEvent(t, s.Done())
 	signals <- os.Interrupt
-	checkPending(t, s.Interrupt(), s.Terminate(), s.Soft(), s.Hard())
+	checkPending(t, s.Interrupt(), s.Terminate(), s.WatchSoftShutdown(), s.WatchHardShutdown())
 
 	for _, stopped := range []*graceful.Subscription{
 		graceful.NewSubscription(ctx, signals), graceful.Subscribe(ctx),
 	} {
 		waitForEvent(t, stopped.Done())
-		checkPending(t, stopped.Soft(), stopped.Hard(), stopped.Interrupt(), stopped.Terminate())
+		checkPending(t, stopped.WatchSoftShutdown(), stopped.WatchHardShutdown(), stopped.Interrupt(), stopped.Terminate())
 	}
 	if len(signals) != 1 {
 		t.Fatal("subscription created with a canceled context consumed a queued signal")
@@ -153,7 +153,7 @@ func TestEndToEndConcurrentClose(t *testing.T) {
 		}
 		group.Wait()
 		waitForEvent(t, s.Done())
-		checkPending(t, s.Soft(), s.Hard(), s.Interrupt(), s.Terminate())
+		checkPending(t, s.WatchSoftShutdown(), s.WatchHardShutdown(), s.Interrupt(), s.Terminate())
 	}
 }
 
@@ -162,11 +162,11 @@ func TestEndToEndCloseDuringSoftShutdown(t *testing.T) {
 	s := graceful.NewSubscription(t.Context(), signals)
 	defer s.Close()
 	signals <- os.Interrupt
-	waitForEvent(t, s.Soft())
+	waitForEvent(t, s.WatchSoftShutdown())
 	s.Close()
 	waitForEvent(t, s.Done())
 	signals <- syscall.SIGTERM
-	checkPending(t, s.Terminate(), s.Hard())
+	checkPending(t, s.Terminate(), s.WatchHardShutdown())
 	if len(signals) != 1 {
 		t.Fatal("listener read from its input after Close")
 	}
@@ -180,10 +180,10 @@ func TestEndToEndCancelDuringSoftShutdown(t *testing.T) {
 		s := graceful.NewSubscription(ctx, signals)
 		defer s.Close()
 		signals <- syscall.SIGTERM
-		waitForEvent(t, s.Soft())
+		waitForEvent(t, s.WatchSoftShutdown())
 		synctest.Wait()
 		cancel()
 		waitForEvent(t, s.Done())
-		checkPending(t, s.Hard(), s.Interrupt())
+		checkPending(t, s.WatchHardShutdown(), s.Interrupt())
 	})
 }

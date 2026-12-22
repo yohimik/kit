@@ -16,8 +16,8 @@ func TestEndToEndProcessSignals(t *testing.T) {
 		defer listener.Close()
 		soft := make(chan struct{})
 		hard := make(chan struct{})
-		listener.Soft(func() { close(soft) })
-		listener.Hard(func() { close(hard) })
+		listener.RegisterSoftHandler(func() { close(soft) })
+		listener.RegisterHardHandler(func() { close(hard) })
 		peer := graceful.Subscribe(t.Context())
 		peer.Close()
 
@@ -26,7 +26,7 @@ func TestEndToEndProcessSignals(t *testing.T) {
 		}
 		waitForEvent(t, soft)
 		waitForEvent(t, listener.Interrupt())
-		checkPending(t, hard, listener.Hard(), listener.Terminate(), peer.Soft())
+		checkPending(t, hard, listener.WatchHardShutdown(), listener.Terminate(), peer.WatchSoftShutdown())
 		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 			t.Fatal(err)
 		}

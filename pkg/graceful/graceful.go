@@ -7,16 +7,15 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+
+	"github.com/yohimik/kit/pkg/pubsub"
 )
 
-const (
-	shutdownStageCount = 2
-	noHandlers         = 0
-)
+const shutdownStageCount = 2
 
 type stage struct {
 	event    chan struct{}
-	handlers []func()
+	handlers *pubsub.Static
 }
 
 // Subscription dispatches callbacks and broadcasts shutdown events.
@@ -87,7 +86,7 @@ func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) {
 				close(s.terminate)
 			}
 		}
-		s.dispatch(current)
+		s.dispatch(ctx, current)
 		previous = sig
 	}
 }
@@ -118,41 +117,48 @@ func (s *Subscription) Interrupt() <-chan struct{} { return s.interrupt }
 // Terminate closes on the first syscall.SIGTERM.
 func (s *Subscription) Terminate() <-chan struct{} { return s.terminate }
 
-// Soft subscribes handlers to the first shutdown request and returns its
-// broadcast channel. With no arguments it only returns the channel.
-func (s *Subscription) Soft(handlers ...func()) <-chan struct{} {
-	return s.subscribe(&s.soft, handlers)
+// WatchSoftShutdown returns the channel closed on the first shutdown request.
+func (s *Subscription) WatchSoftShutdown() <-chan struct{} { return s.soft.event }
+
+// WatchHardShutdown returns the channel closed on the second shutdown request.
+func (s *Subscription) WatchHardShutdown() <-chan struct{} { return s.hard.event }
+
+// RegisterSoftHandler subscribes handler to the first shutdown request.
+func (s *Subscription) RegisterSoftHandler(handler func()) {
+	s.registerHandler(&s.soft, handler)
 }
 
-// Hard subscribes handlers to the second request and returns its broadcast
-// channel. Hard handlers run independently of soft handlers, even on a repeated signal.
-func (s *Subscription) Hard(handlers ...func()) <-chan struct{} {
-	return s.subscribe(&s.hard, handlers)
+// RegisterHardHandler subscribes handler to the second request, even on a
+// repeated signal. Hard handlers run independently of soft handlers.
+func (s *Subscription) RegisterHardHandler(handler func()) {
+	s.registerHandler(&s.hard, handler)
 }
 
-func (s *Subscription) subscribe(current *stage, handlers []func()) <-chan struct{} {
-	if len(handlers) == noHandlers {
-		return current.event
+func (s *Subscription) registerHandler(current *stage, handler func()) {
+	if handler == nil {
+		return
 	}
 	s.mu.Lock()
 	// A delivered stage takes precedence over listener shutdown for late subscribers.
 	select {
 	case <-current.event:
 		s.mu.Unlock()
-		runHandlers(handlers)
-		return current.event
+		handler()
+		return
 	default:
 	}
 	select {
 	case <-s.done:
 	default:
-		current.handlers = append(current.handlers, handlers...)
+		if current.handlers == nil {
+			current.handlers = new(pubsub.Static)
+		}
+		current.handlers.RegisterHandler(func(context.Context) { handler() })
 	}
 	s.mu.Unlock()
-	return current.event
 }
 
-func (s *Subscription) dispatch(current *stage) {
+func (s *Subscription) dispatch(ctx context.Context, current *stage) {
 	s.mu.Lock()
 	close(current.event)
 	handlers := current.handlers
@@ -160,16 +166,8 @@ func (s *Subscription) dispatch(current *stage) {
 	s.mu.Unlock()
 
 	// One worker per triggered stage keeps escalation independent of slow cleanup.
-	if len(handlers) != noHandlers {
-		s.callbacks.Go(func() { runHandlers(handlers) })
-	}
-}
-
-func runHandlers(handlers []func()) {
-	for _, handler := range handlers {
-		if handler != nil {
-			handler()
-		}
+	if handlers != nil {
+		s.callbacks.Go(func() { handlers.Trigger(ctx) })
 	}
 }
 

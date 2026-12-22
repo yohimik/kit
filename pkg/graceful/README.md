@@ -5,7 +5,7 @@ Import `github.com/yohimik/kit/pkg/graceful`.
 
 ## Soft and hard shutdown
 
-Register callbacks with `Soft` and `Hard`. The listener calls the soft handlers on the first interrupt or termination request.
+Use `RegisterSoftHandler` and `RegisterHardHandler` to subscribe. The listener calls the soft handlers on the first interrupt or termination request.
 The second request triggers the hard handlers, even when the signal repeats.
 
 For a worker pool, stop accepting new work on the first signal. Cancel pending work on the second signal or
@@ -14,8 +14,8 @@ Register the hard callback first so it is ready even if a soft request has alrea
 
 ```go
 s := graceful.Subscribe(ctx)
-s.Hard(func() { cancelPending() })
-s.Soft(func() {
+s.RegisterHardHandler(func() { cancelPending() })
+s.RegisterSoftHandler(func() {
     defer s.Close()
     stopAccepting()
     select {
@@ -32,10 +32,11 @@ s.Wait()
 - Register one or more callbacks per stage. Each registration runs once. Nil callbacks are ignored.
 - Handlers queued for the same stage run in registration order. The stages use independent workers so a slow soft callback cannot block escalation. With back-to-back signals, callbacks from different stages can overlap or start in either order. Make shared operations such as `cancelPending` safe to repeat.
 - A callback registered after its stage fires runs immediately in the registering goroutine. If the listener stops before a stage fires, it discards that stage's registrations.
-- Calling `Soft()` or `Hard()` without arguments returns the stage channel. It closes when the stage fires, before the queued callbacks finish.
+- Use `WatchSoftShutdown()` and `WatchHardShutdown()` to wait on channels. Each channel closes when its stage fires, before the queued handlers finish.
 
-If your own Go interface declares `Soft() <-chan struct{}` or `Hard() <-chan struct{}`, update the signatures to
-`Soft(...func()) <-chan struct{}` and `Hard(...func()) <-chan struct{}`. The same change applies to explicitly typed method values.
+Each stage uses a [static pubsub event](../pubsub) for its queued handlers.
+When migrating from the earlier development API, replace each `Soft(fn)` or `Hard(fn)` call with a registration.
+Use the watch methods for the previous no-argument channel calls.
 
 Signals can coalesce. Keep a cleanup deadline in case a second request never arrives.
 The library never calls `os.Exit`.
@@ -75,8 +76,8 @@ s := graceful.NewSubscription(t.Context(), signals)
 defer s.Close()
 
 stopped := make(chan struct{})
-s.Soft(func() { close(stopped) })
-s.Hard(func() { cancelPending() })
+s.RegisterSoftHandler(func() { close(stopped) })
+s.RegisterHardHandler(func() { cancelPending() })
 
 signals <- syscall.SIGTERM
 <-stopped

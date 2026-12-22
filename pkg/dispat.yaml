@@ -4,6 +4,18 @@ autoVersion:
   enabled: true
   syncLock: [go-mod-tidy]
 
+packages:
+  graceful:
+    # The pubsub tag does not exist until the coordinated release is pushed.
+    scripts:
+      go-mod-tidy: |-
+        set -eu
+        temp=$(mktemp -d)
+        trap 'rm -rf "$temp"' EXIT
+        cp go.mod "$temp/go.mod"
+        go mod edit -modfile="$temp/go.mod" -replace="github.com/yohimik/kit/pkg/pubsub=$PWD/../pubsub"
+        go mod tidy -modfile="$temp/go.mod" -diff
+
 scripts:
   vet: &vet go vet ./...
   test:unit: &unit go test -mod=readonly -skip '^TestEndToEnd' ./...

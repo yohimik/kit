@@ -13,6 +13,7 @@ In our benchmarks, kit was **the fastest of the libraries tested** for both
 | [config](pkg/config)       | Load JSON, YAML and TOML, combine files with `$ref`, and decode settings into Go structs. Reload configuration when a file or one of its referenced files changes. |
 | [flags](pkg/flags)         | Parse command-line options into configuration overrides. Turn explicitly set pflag or Cobra flags into overrides while preserving list values.                     |
 | [graceful](pkg/graceful)   | Listen for interrupts and termination requests. Start cleanup on the first signal and escalate on the second.                                                      |
+| [pubsub](pkg/pubsub)       | Register context-aware handlers. Freeze them on the first event or update them while events are running.                                                           |
 
 ## License
 

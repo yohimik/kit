@@ -61,7 +61,7 @@ type shutdown struct {
 
 func listenKit(ctx context.Context, signals <-chan os.Signal) shutdown {
 	s := graceful.NewSubscription(ctx, signals)
-	return shutdown{soft: s.Soft(), hard: s.Hard(), done: s.Done()}
+	return shutdown{soft: s.WatchSoftShutdown(), hard: s.WatchHardShutdown(), done: s.Done()}
 }
 
 func listenContexts(ctx context.Context, signals <-chan os.Signal) shutdown {

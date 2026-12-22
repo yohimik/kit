@@ -21,18 +21,19 @@ func TestEndToEndShutdownCallbacks(t *testing.T) {
 				defer s.Close()
 				var calls []string
 				softFinished := make(chan struct{})
-				s.Soft(func() { calls = append(calls, "stop intake") })
-				s.Soft(nil, func() {
+				s.RegisterSoftHandler(func() { calls = append(calls, "stop intake") })
+				s.RegisterSoftHandler(nil)
+				s.RegisterSoftHandler(func() {
 					calls = append(calls, "drain")
 					close(softFinished)
 				})
-				s.Hard(func() { calls = append(calls, "abort") })
+				s.RegisterHardHandler(func() { calls = append(calls, "abort") })
 
 				checkPending(t, softFinished)
 				signals <- os.Kill
 				signals <- first
 				waitForEvent(t, softFinished)
-				checkPending(t, s.Hard())
+				checkPending(t, s.WatchHardShutdown())
 				signals <- nil
 				signals <- second
 				waitForEvent(t, s.Done())
@@ -53,12 +54,12 @@ func TestEndToEndHardInterruptsSoftCallback(t *testing.T) {
 		started := make(chan struct{})
 		abort := make(chan struct{})
 		drained := make(chan struct{})
-		s.Soft(func() {
+		s.RegisterSoftHandler(func() {
 			close(started)
 			<-abort
 			close(drained)
 		})
-		s.Hard(func() {
+		s.RegisterHardHandler(func() {
 			s.Close()
 			close(abort)
 		})
@@ -75,16 +76,16 @@ func TestEndToEndCallbackCanSubscribeAndClose(t *testing.T) {
 	s := graceful.NewSubscription(t.Context(), signals)
 	defer s.Close()
 	var calls atomic.Int32
-	s.Soft(func() {
-		s.Soft(func() { calls.Add(1) })
+	s.RegisterSoftHandler(func() {
+		s.RegisterSoftHandler(func() { calls.Add(1) })
 		s.Close()
 	})
-	s.Hard(func() { calls.Add(100) })
+	s.RegisterHardHandler(func() { calls.Add(100) })
 	signals <- syscall.SIGTERM
 	waitForEvent(t, s.Done())
 	s.Wait()
-	s.Soft(func() { calls.Add(1) })
-	s.Hard(func() { calls.Add(100) })
+	s.RegisterSoftHandler(func() { calls.Add(1) })
+	s.RegisterHardHandler(func() { calls.Add(100) })
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("expected two soft callbacks and no hard callback, got %d", got)
 	}
@@ -99,8 +100,8 @@ func TestEndToEndConcurrentCallbackRegistration(t *testing.T) {
 	var group sync.WaitGroup
 	for range receivers {
 		group.Go(func() {
-			s.Soft(func() { soft.Add(1) })
-			s.Hard(func() { hard.Add(1) })
+			s.RegisterSoftHandler(func() { soft.Add(1) })
+			s.RegisterHardHandler(func() { hard.Add(1) })
 		})
 	}
 	signals <- os.Interrupt
@@ -116,12 +117,12 @@ func TestEndToEndDiscardPendingCallbacks(t *testing.T) {
 	signals := make(chan os.Signal)
 	s := graceful.NewSubscription(t.Context(), signals)
 	onShutdown := func() { t.Error("closing the input triggered shutdown") }
-	s.Soft(onShutdown)
-	s.Hard(onShutdown)
+	s.RegisterSoftHandler(onShutdown)
+	s.RegisterHardHandler(onShutdown)
 	close(signals)
 	s.Wait()
-	s.Soft(onShutdown)
-	s.Hard(onShutdown)
+	s.RegisterSoftHandler(onShutdown)
+	s.RegisterHardHandler(onShutdown)
 }
 
 func TestEndToEndWaitJoinsHandlers(t *testing.T) {
@@ -130,7 +131,7 @@ func TestEndToEndWaitJoinsHandlers(t *testing.T) {
 		s := graceful.NewSubscription(t.Context(), signals)
 		defer s.Close()
 		release := make(chan struct{})
-		s.Hard(func() { <-release })
+		s.RegisterHardHandler(func() { <-release })
 		signals <- os.Interrupt
 		signals <- os.Interrupt
 		waitForEvent(t, s.Done())

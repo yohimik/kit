@@ -6,6 +6,9 @@ spaces:
   pkg:
     path: pkg
 
+dependencies:
+  graceful: pubsub
+
 concurrency: [0, 1]
 
 changelog:
