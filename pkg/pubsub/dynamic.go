@@ -8,15 +8,9 @@ import (
 )
 
 const (
-	firstHandlerIndex    = 0
-	missingHandlerIndex  = -1
-	singleHandlerCount   = 1
-	inlineHandlerCount   = 8
 	subscriptionUpdated  = true
 	subscriptionInactive = false
 )
-
-type handlerList []func(context.Context)
 
 // Dynamic allows registration, replacement and removal during dispatch.
 // The zero value is ready for concurrent use. Do not copy it after first use.
@@ -35,7 +29,7 @@ type Subscription struct {
 }
 
 // RegisterHandler appends a handler. A nil handler returns a zero Subscription.
-func (d *Dynamic) RegisterHandler(handler func(context.Context)) Subscription {
+func (d *Dynamic) RegisterHandler(handler Handler) Subscription {
 	if handler == nil {
 		return Subscription{}
 	}
@@ -44,30 +38,25 @@ func (d *Dynamic) RegisterHandler(handler func(context.Context)) Subscription {
 	d.lastID++
 	d.ids = append(d.ids, d.lastID)
 	if current := d.current.Load(); current != nil {
-		// Writers serialize appends. Published snapshots only read their original prefix.
-		next := append(*current, handler)
-		d.current.Store(&next)
+		d.current.Store(current.appendHandler(handler))
 	} else {
-		next := newHandlerList(singleHandlerCount)
-		(*next)[firstHandlerIndex] = handler
-		d.current.Store(next)
+		d.current.Store(newSingleHandler(handler))
 	}
 	return Subscription{event: d, id: d.lastID}
 }
 
-// Trigger calls one snapshot of the handlers. Changes made by a handler
-// apply to subsequent triggers, including recursive ones.
-func (d *Dynamic) Trigger(ctx context.Context) {
+// Trigger runs one snapshot and returns the last context and the first error.
+// Updates apply to subsequent triggers, including recursive ones.
+func (d *Dynamic) Trigger(ctx context.Context) (context.Context, error) {
 	if current := d.current.Load(); current != nil {
-		for _, handler := range *current {
-			handler(ctx)
-		}
+		return current.trigger(ctx)
 	}
+	return ctx, nil
 }
 
 // Replace updates the handler in place in the registration order.
 // It returns false for a nil handler or an inactive subscription.
-func (s Subscription) Replace(handler func(context.Context)) bool {
+func (s Subscription) Replace(handler Handler) bool {
 	return handler != nil && s.update(handler)
 }
 
@@ -77,7 +66,7 @@ func (s Subscription) Unsubscribe() bool {
 	return s.update(nil)
 }
 
-func (s Subscription) update(handler func(context.Context)) bool {
+func (s Subscription) update(handler Handler) bool {
 	d := s.event
 	if d == nil {
 		return subscriptionInactive
@@ -102,23 +91,6 @@ func (s Subscription) update(handler func(context.Context)) bool {
 		return subscriptionUpdated
 	}
 	d.ids = slices.Delete(d.ids, index, index+singleHandlerCount)
-	next := newHandlerList(len(d.ids))
-	copy(*next, current[:index])
-	copy((*next)[index:], current[index+singleHandlerCount:])
-	d.current.Store(next)
+	d.current.Store(current.withoutHandler(index))
 	return subscriptionUpdated
-}
-
-// Store small snapshots and their backing arrays in one allocation.
-func newHandlerList(count int) *handlerList {
-	if count <= inlineHandlerCount {
-		snapshot := new(struct {
-			list    handlerList
-			storage [inlineHandlerCount]func(context.Context)
-		})
-		snapshot.list = snapshot.storage[:count]
-		return &snapshot.list
-	}
-	list := make(handlerList, count)
-	return &list
 }

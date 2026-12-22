@@ -1,6 +1,7 @@
 // Package pubsub dispatches context-aware callbacks synchronously in registration order.
-// Use one Static or Dynamic per event. Concurrent triggers can call the same handler
-// concurrently. Handlers decide how to respond to context cancellation.
+// Use Static or Dynamic for one event and StaticPool or DynamicPool for keyed events.
+// Concurrent triggers can call the same handler concurrently. Handlers decide how
+// to respond to context cancellation.
 package pubsub
 
 import (
@@ -18,47 +19,47 @@ const (
 // Static freezes its registrations on the first Trigger, even when empty.
 // The zero value is ready for concurrent use. Do not copy it after first use.
 type Static struct {
-	mu        sync.Mutex
-	isFrozen  atomic.Bool
-	first     func(context.Context)
-	remaining []func(context.Context)
+	gate     registrationGate
+	handlers handlerList
+	first    [singleHandlerCount]Handler
 }
 
 // RegisterHandler adds a handler and reports whether it was accepted.
 // Nil handlers and registrations after the first trigger are rejected.
-func (s *Static) RegisterHandler(handler func(context.Context)) bool {
+func (s *Static) RegisterHandler(handler Handler) bool {
 	if handler == nil {
 		return registrationRejected
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.isFrozen.Load() {
+	s.gate.mu.Lock()
+	defer s.gate.mu.Unlock()
+	if s.gate.isFrozen.Load() {
 		return registrationRejected
 	}
-	if s.first == nil {
-		s.first = handler
+	if s.handlers == nil {
+		s.first[firstHandlerIndex] = handler
+		s.handlers = s.first[:]
 	} else {
-		s.remaining = append(s.remaining, handler)
+		s.handlers = append(s.handlers, handler)
 	}
 	return registrationAccepted
 }
 
-// Trigger freezes the list before calling any handlers and passes ctx to each one.
-func (s *Static) Trigger(ctx context.Context) {
-	if !s.isFrozen.Load() {
-		s.freeze()
-	}
-	if s.first == nil {
-		return
-	}
-	s.first(ctx)
-	for _, handler := range s.remaining {
-		handler(ctx)
-	}
+// Trigger freezes the list and returns the last context and the first error.
+// An empty event returns ctx and nil.
+func (s *Static) Trigger(ctx context.Context) (context.Context, error) {
+	s.gate.freeze()
+	return s.handlers.trigger(ctx)
 }
 
-func (s *Static) freeze() {
-	s.mu.Lock()
-	s.isFrozen.Store(registrationsFrozen)
-	s.mu.Unlock()
+type registrationGate struct {
+	mu       sync.Mutex
+	isFrozen atomic.Bool
+}
+
+func (g *registrationGate) freeze() {
+	if !g.isFrozen.Load() {
+		g.mu.Lock()
+		g.isFrozen.Store(registrationsFrozen)
+		g.mu.Unlock()
+	}
 }

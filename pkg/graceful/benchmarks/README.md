@@ -18,14 +18,14 @@ Kit also exposes per-signal channels and filters unrelated signals.
 
 Five 250 ms runs per implementation with Go 1.26.12 on Linux arm64 under Docker Desktop on an Apple M5.
 The range shows the lowest and highest time per operation across those runs.
-The measured Git blobs were `cc0ee3d` for [graceful.go](../graceful.go) and `b4d262b` for the [fixture](compare_test.go).
+The measured Git blobs were `e55579c` for [graceful.go](../graceful.go) and `b4d262b` for the [fixture](compare_test.go).
 
 | Workload | Implementation | Median ns/op | Range (ns/op) | Median bytes/op | Allocations/op |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Register and stop | Kit | 105,174 | 91,576–107,695 | 1,027 | 13 |
-| Register and stop | Go `signal.Notify` and `signal.Stop` | 105,495 | 102,122–106,387 | 176 | 4 |
-| Both stages | Kit | 805.2 | 796.5–825.3 | 832 | 8 |
-| Both stages | Go `context.WithCancel` | 853.1 | 847.3–858.4 | 592 | 8 |
+| Register and stop | Kit | 104,714 | 102,405–106,460 | 1,029 | 13 |
+| Register and stop | Go `signal.Notify` and `signal.Stop` | 106,424 | 105,876–107,546 | 176 | 4 |
+| Both stages | Kit | 811.0 | 796.7–833.6 | 832 | 8 |
+| Both stages | Go `context.WithCancel` | 836.6 | 831.5–843.4 | 592 | 8 |
 
 Before the pubsub integration, Kit at `175e5d0` took 704.2 ns/op, 864 bytes/op and 8 allocations/op
 with the same two-stage workload. The corresponding Go median was 702.0 ns/op.
@@ -40,9 +40,12 @@ The table shows single 1 s runs on the same host.
 | Workload | Revision | ns/op | Bytes/op | Allocations/op |
 | --- | --- | ---: | ---: | ---: |
 | Channels | `175e5d0` | 797.2 | 864 | 8 |
-| Channels | With pubsub | 709.0 | 832 | 8 |
+| Channels | `a16a29e` | 709.0 | 832 | 8 |
+| Channels | Context and error results | 771.0 | 832 | 8 |
 | Callbacks | `175e5d0` | 986.7 | 992 | 14 |
-| Callbacks | With pubsub | 949.2 | 1,072 | 16 |
+| Callbacks | `a16a29e` | 949.2 | 1,072 | 16 |
+| Callbacks | Context and error results | 1,114 | 1,072 | 16 |
 
-Each stage creates a [static event](../../pubsub/static.go) at blob `e9685a9` only when it has a handler.
+Each stage creates a [static event](../../pubsub/static.go) only when it has a handler.
+The measured blobs were `1bf6971` for the event and `afc08d5` for [handler dispatch](../../pubsub/handler.go).
 Wrapping each no-argument callback for context dispatch adds one allocation per handler.

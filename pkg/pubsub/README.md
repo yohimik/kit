@@ -1,64 +1,105 @@
 # pubsub
 
-Use one event per group of callbacks. Register handlers with `RegisterHandler` and call `Trigger(ctx)` to run them.
-Import `github.com/yohimik/kit/pkg/pubsub` and `context`.
+Run handlers synchronously in registration order. Import `github.com/yohimik/kit/pkg/pubsub` and `context`.
 
-## Fixed handlers
+| Use | Fixed registrations | Change registrations at runtime |
+| --- | --- | --- |
+| One event | `Static` | `Dynamic` |
+| Several events by key | `StaticPool` | `DynamicPool` |
 
-Use `Static` when you know the handlers before the first event. For example, register startup checks
-and run them for each worker.
+## Pass context between handlers
+
+A `pubsub.Handler` has the signature `func(context.Context) (context.Context, error)`.
+Each handler receives the context returned by the previous handler. Return `ctx, nil` to leave it unchanged.
 
 ```go
 type workerKey struct{}
 
 var ready pubsub.Static
-ready.RegisterHandler(func(ctx context.Context) {
-    fmt.Println("ready", ctx.Value(workerKey{}))
+ready.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+    return context.WithValue(ctx, workerKey{}, "worker-1"), nil
 })
-ready.Trigger(context.WithValue(ctx, workerKey{}, "worker-1"))
-ready.Trigger(context.WithValue(ctx, workerKey{}, "worker-2"))
+ready.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+    return ctx, startWorker(ctx)
+})
+
+updated, err := ready.Trigger(ctx)
+if err != nil {
+    return err
+}
+fmt.Println(updated.Value(workerKey{}))
 ```
 
-The first trigger freezes the list before calling any handlers, even if the list is empty.
-`RegisterHandler` returns false for a nil handler or a frozen list. If registration races the first trigger,
-a successful registration participates in that trigger and all later ones.
+- The first non-nil error stops delivery. `Trigger` returns the failing handler's context and error unchanged.
+- On success, `Trigger` returns the final context and nil. With no handlers it returns the input context and nil.
+- Pass a non-nil context. A handler that returns `nil, nil` stops delivery with `pubsub.ErrNilContext`.
+- Handlers decide how to respond to cancellation. A panic propagates to the caller and skips the remaining handlers.
 
-## Change handlers at runtime
+When migrating existing handlers, add the two results to the function signature and return `ctx, nil` after successful work.
+Check the error returned by `Trigger`.
 
-Use `Dynamic` when listeners join or leave while the program runs. Keep the subscription to update one registration.
+## Manage several events
+
+Use a pool when event keys select different handler lists. Pass the caller's context first and the key second.
+The key selects the list. Put request values in the context.
+
+```go
+var pool pubsub.DynamicPool
+refresh := func(ctx context.Context) (context.Context, error) {
+    return ctx, refreshWorkers(ctx)
+}
+pool.Subscribe("workers.changed", refresh)
+pool.Subscribe("workers.ready", startWorkers)
+
+updated, err := pool.Trigger(ctx, "workers.changed")
+pool.Unsubscribe("workers.changed", refresh)
+return updated, err
+```
+
+- Use a non-nil comparable key that equals itself, such as a string, integer or a struct of comparable fields.
+  Key types matter. The integer `1` and the string `"1"` select different lists.
+- Unknown keys return the input context and nil. Invalid keys, including slices and NaNs, return the input context and `pubsub.ErrInvalidEvent`.
+- `Subscribe` and `Unsubscribe` report whether the pool changed. Both reject invalid keys and nil handlers.
+- Save the function value you subscribe with and pass it to `Unsubscribe`. For a bound method, assign
+  `handler := worker.Refresh` once. Evaluating the method again can produce a different value.
+  Registering a handler twice calls it twice. Removal takes out the first matching registration.
+- `StaticPool` allows registration and removal until the first valid trigger. That trigger freezes the entire pool,
+  even when the key is missing. `DynamicPool` allows changes at any time and drops a key when its last handler leaves.
+
+## Manage one event
+
+`Static.RegisterHandler` returns false for a nil handler or a frozen list.
+The first trigger freezes the list before calling any handlers, even when the list is empty.
+If registration races the first trigger, a successful registration participates in that trigger and all later ones.
+
+`Dynamic.RegisterHandler` returns a subscription for one registration. Keep it to replace or remove the handler.
 
 ```go
 var changed pubsub.Dynamic
-sub := changed.RegisterHandler(func(ctx context.Context) { refresh(ctx) })
-changed.Trigger(ctx)
-
-sub.Replace(func(ctx context.Context) { rebuild(ctx) })
-changed.Trigger(ctx)
+sub := changed.RegisterHandler(refresh)
+sub.Replace(rebuild)
+updated, err := changed.Trigger(ctx)
 sub.Unsubscribe()
+return updated, err
 ```
 
-- Each trigger reads one snapshot. A handler can replace itself, unsubscribe or register another handler.
-  Subsequent triggers see those changes, including triggers started inside a handler.
-- `Replace` preserves registration order. A nil replacement returns false and leaves the handler in place.
-- `Unsubscribe` removes one registration. An active trigger may still call that handler.
-  Both methods return false after removal or on the zero subscription. Registering nil returns the zero subscription.
+`Replace` preserves registration order. A nil replacement returns false and leaves the handler in place.
+Both `Replace` and `Unsubscribe` return false after removal or on a zero subscription. Registering nil returns a zero subscription.
 
-## Delivery and tests
+## Concurrency and tests
 
-Both zero values are ready for concurrent use. Do not copy an event after first use.
-Handlers run synchronously in registration order. Registering a function twice calls it twice.
-Separate triggers may run concurrently, so protect any shared state.
+All four zero values are ready for concurrent use. Do not copy an event or pool after first use.
+Concurrent triggers can call the same handler concurrently, so protect shared state.
+Each trigger takes one snapshot. A handler can change dynamic registrations during delivery.
+Later triggers see the changes, including triggers started inside the handler. Removal does not wait for active triggers.
 
-Pass a non-nil context. Handlers receive that exact context and decide how to handle cancellation.
-A panic propagates to the caller and skips the remaining handlers for that trigger.
-There are no background workers to stop. In tests, call `Trigger(t.Context())` and check the effects when it returns.
-See the [examples](example_test.go) and [integration tests](integration_test.go).
+In tests, call `Trigger` with `t.Context()` and check its results directly.
+See the [examples](example_test.go), [event tests](integration_test.go) and [pool tests](pool_test.go).
 
 ## Performance
 
-Both implementations read the handler list without locking during steady-state dispatch.
-Dynamic writers serialize updates. Replacement and removal copy the list so existing triggers can finish.
-Use `Static` for fixed lists to avoid that cost.
+Static pools read a fixed map after the first trigger. Dynamic pools publish handler snapshots independently for each key.
+Removal copies the remaining handlers. No callback runs under a registration lock.
 
 Run the package benchmarks and [dispatch comparisons](benchmarks) from the repository root.
 

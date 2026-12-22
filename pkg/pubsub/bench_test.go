@@ -12,7 +12,7 @@ func BenchmarkRegisterAndTrigger(b *testing.B) {
 	for _, count := range []int{1, 8, 64} {
 		b.Run(fmt.Sprintf("Static/%d", count), func(b *testing.B) {
 			ctx := b.Context()
-			handler := func(context.Context) {}
+			handler := passContext
 			b.ReportAllocs()
 			for b.Loop() {
 				var event pubsub.Static
@@ -24,7 +24,7 @@ func BenchmarkRegisterAndTrigger(b *testing.B) {
 		})
 		b.Run(fmt.Sprintf("Dynamic/%d", count), func(b *testing.B) {
 			ctx := b.Context()
-			handler := func(context.Context) {}
+			handler := passContext
 			b.ReportAllocs()
 			for b.Loop() {
 				var event pubsub.Dynamic
@@ -39,7 +39,7 @@ func BenchmarkRegisterAndTrigger(b *testing.B) {
 
 func BenchmarkDynamicUpdates(b *testing.B) {
 	var event pubsub.Dynamic
-	handler := func(context.Context) {}
+	handler := passContext
 	for range 7 {
 		event.RegisterHandler(handler)
 	}
@@ -54,6 +54,44 @@ func BenchmarkDynamicUpdates(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			event.RegisterHandler(handler).Unsubscribe()
+		}
+	})
+}
+
+func BenchmarkPoolUpdates(b *testing.B) {
+	for _, count := range []int{0, 1, 8, 64} {
+		b.Run(fmt.Sprintf("Existing/%d", count), func(b *testing.B) {
+			var pool pubsub.DynamicPool
+			for range count {
+				pool.Subscribe("run", passContext)
+			}
+			handler := func(ctx context.Context) (context.Context, error) { return ctx, nil }
+			b.ReportAllocs()
+			for b.Loop() {
+				pool.Subscribe("run", handler)
+				pool.Unsubscribe("run", handler)
+			}
+		})
+	}
+}
+
+func BenchmarkPoolRegistration(b *testing.B) {
+	b.Run("Static", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			var pool pubsub.StaticPool
+			for range 64 {
+				pool.Subscribe("run", passContext)
+			}
+		}
+	})
+	b.Run("Dynamic", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			var pool pubsub.DynamicPool
+			for range 64 {
+				pool.Subscribe("run", passContext)
+			}
 		}
 	})
 }

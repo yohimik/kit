@@ -153,7 +153,10 @@ func (s *Subscription) registerHandler(current *stage, handler func()) {
 		if current.handlers == nil {
 			current.handlers = new(pubsub.Static)
 		}
-		current.handlers.RegisterHandler(func(context.Context) { handler() })
+		current.handlers.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+			handler()
+			return ctx, nil
+		})
 	}
 	s.mu.Unlock()
 }

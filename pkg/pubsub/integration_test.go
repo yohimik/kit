@@ -12,23 +12,30 @@ import (
 
 type requestKey struct{}
 
+func passContext(ctx context.Context) (context.Context, error) { return ctx, nil }
+
 func TestEndToEndStaticDispatch(t *testing.T) {
 	var event pubsub.Static
 	var calls []string
 	if event.RegisterHandler(nil) {
 		t.Fatal("accepted nil handler")
 	}
-	first := func(ctx context.Context) {
-		if event.RegisterHandler(func(context.Context) { t.Error("late handler ran") }) {
+	first := func(ctx context.Context) (context.Context, error) {
+		if event.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+			t.Error("late handler ran")
+			return ctx, nil
+		}) {
 			t.Fatal("registration succeeded during dispatch")
 		}
 		calls = append(calls, ctx.Value(requestKey{}).(string))
+		return ctx, nil
 	}
-	second := func(ctx context.Context) {
+	second := func(ctx context.Context) (context.Context, error) {
 		if ctx.Err() == nil {
 			t.Fatal("lost cancellation")
 		}
 		calls = append(calls, "second")
+		return ctx, nil
 	}
 	if !event.RegisterHandler(first) || !event.RegisterHandler(second) || !event.RegisterHandler(first) {
 		t.Fatal("registration rejected before first trigger")
@@ -57,7 +64,10 @@ func TestEndToEndConcurrentFreeze(t *testing.T) {
 	for range workers {
 		group.Go(func() {
 			<-start
-			if event.RegisterHandler(func(context.Context) { calls.Add(1) }) {
+			if event.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+				calls.Add(1)
+				return ctx, nil
+			}) {
 				accepted.Add(1)
 			}
 		})
@@ -77,20 +87,29 @@ func TestEndToEndDynamicMutation(t *testing.T) {
 	var event pubsub.Dynamic
 	ctx := t.Context()
 	event.Trigger(ctx)
-	handler := func(context.Context) { t.Error("inactive handler ran") }
+	handler := func(ctx context.Context) (context.Context, error) {
+		t.Error("inactive handler ran")
+		return ctx, nil
+	}
 	invalid := event.RegisterHandler(nil)
 	if invalid.Unsubscribe() || invalid.Replace(handler) {
 		t.Fatal("nil registration was active")
 	}
 	var calls []string
-	collect := func(ctx context.Context) { calls = append(calls, ctx.Value(requestKey{}).(string)) }
+	collect := func(ctx context.Context) (context.Context, error) {
+		calls = append(calls, ctx.Value(requestKey{}).(string))
+		return ctx, nil
+	}
 	first := event.RegisterHandler(collect)
 	middle := event.RegisterHandler(handler)
 	last := event.RegisterHandler(collect)
 	if first.Replace(nil) || !middle.Unsubscribe() || middle.Unsubscribe() || middle.Replace(handler) {
 		t.Fatal("invalid update of live or removed registration")
 	}
-	if !first.Replace(func(context.Context) { calls = append(calls, "replacement") }) {
+	if !first.Replace(func(ctx context.Context) (context.Context, error) {
+		calls = append(calls, "replacement")
+		return ctx, nil
+	}) {
 		t.Fatal("could not replace first registration")
 	}
 	event.Trigger(context.WithValue(ctx, requestKey{}, "last"))
@@ -111,15 +130,25 @@ func TestEndToEndNestedTrigger(t *testing.T) {
 	var event pubsub.Dynamic
 	var first, second pubsub.Subscription
 	var calls []string
-	first = event.RegisterHandler(func(ctx context.Context) {
+	first = event.RegisterHandler(func(ctx context.Context) (context.Context, error) {
 		calls = append(calls, "first")
-		if !first.Unsubscribe() || !second.Replace(func(context.Context) { calls = append(calls, "new") }) {
+		if !first.Unsubscribe() || !second.Replace(func(ctx context.Context) (context.Context, error) {
+			calls = append(calls, "new")
+			return ctx, nil
+		}) {
 			t.Fatal("failed to update handlers during dispatch")
 		}
-		event.RegisterHandler(func(context.Context) { calls = append(calls, "added") })
+		event.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+			calls = append(calls, "added")
+			return ctx, nil
+		})
 		event.Trigger(ctx)
+		return ctx, nil
 	})
-	second = event.RegisterHandler(func(context.Context) { calls = append(calls, "old") })
+	second = event.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+		calls = append(calls, "old")
+		return ctx, nil
+	})
 	event.Trigger(t.Context())
 	if !slices.Equal(calls, []string{"first", "new", "added", "old"}) {
 		t.Fatalf("snapshot changed during trigger: %v", calls)
@@ -130,13 +159,16 @@ func TestEndToEndConcurrentMutation(t *testing.T) {
 	const workers, iterations = 8, 100
 	var event pubsub.Dynamic
 	var calls atomic.Int64
-	count := func(context.Context) { calls.Add(1) }
+	count := func(ctx context.Context) (context.Context, error) {
+		calls.Add(1)
+		return ctx, nil
+	}
 	stable := event.RegisterHandler(count)
 	var group sync.WaitGroup
 	for range workers {
 		group.Go(func() {
 			for range iterations {
-				sub := event.RegisterHandler(func(context.Context) {})
+				sub := event.RegisterHandler(passContext)
 				event.Trigger(t.Context())
 				if !stable.Replace(count) || !sub.Unsubscribe() {
 					t.Error("lost concurrent registration")
@@ -154,10 +186,10 @@ func TestEndToEndConcurrentMutation(t *testing.T) {
 func TestEndToEndHandlerPanic(t *testing.T) {
 	var static pubsub.Static
 	var dynamic pubsub.Dynamic
-	fail := func(context.Context) { panic("failed") }
+	fail := func(ctx context.Context) (context.Context, error) { panic("failed") }
 	static.RegisterHandler(fail)
 	sub := dynamic.RegisterHandler(fail)
-	for _, trigger := range []func(context.Context){static.Trigger, dynamic.Trigger} {
+	for _, trigger := range []pubsub.Handler{static.Trigger, dynamic.Trigger} {
 		func() {
 			defer func() {
 				if got := recover(); got != "failed" {
@@ -178,9 +210,15 @@ func TestEndToEndSnapshotGrowth(t *testing.T) {
 	var calls []int
 	var subs []pubsub.Subscription
 	for index := range 12 {
-		subs = append(subs, event.RegisterHandler(func(context.Context) { calls = append(calls, index) }))
+		subs = append(subs, event.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+			calls = append(calls, index)
+			return ctx, nil
+		}))
 	}
-	if !subs[9].Replace(func(context.Context) { calls = append(calls, 90) }) {
+	if !subs[9].Replace(func(ctx context.Context) (context.Context, error) {
+		calls = append(calls, 90)
+		return ctx, nil
+	}) {
 		t.Fatal("could not update handler beyond inline capacity")
 	}
 	for _, index := range []int{0, 7, 11, 6, 8} {
@@ -188,7 +226,10 @@ func TestEndToEndSnapshotGrowth(t *testing.T) {
 			t.Fatalf("failed to remove handler %d", index)
 		}
 	}
-	event.RegisterHandler(func(context.Context) { calls = append(calls, 12) })
+	event.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+		calls = append(calls, 12)
+		return ctx, nil
+	})
 	event.Trigger(t.Context())
 	if !slices.Equal(calls, []int{1, 2, 3, 4, 5, 90, 10, 12}) {
 		t.Fatalf("unexpected calls after shrinking snapshot: %v", calls)

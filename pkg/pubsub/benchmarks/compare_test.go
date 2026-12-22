@@ -10,12 +10,20 @@ import (
 	"github.com/yohimik/kit/pkg/pubsub"
 )
 
-type handlers []func(context.Context)
+type handlers []pubsub.Handler
 
-func (list handlers) trigger(ctx context.Context) {
+func (list handlers) trigger(ctx context.Context) (context.Context, error) {
 	for _, handler := range list {
-		handler(ctx)
+		next, err := handler(ctx)
+		if err != nil {
+			return next, err
+		}
+		if next == nil {
+			return nil, pubsub.ErrNilContext
+		}
+		ctx = next
 	}
+	return ctx, nil
 }
 
 // A mutex protects snapshot selection. Like Dynamic, callbacks may modify the
@@ -25,14 +33,14 @@ type lockedEvent struct {
 	list handlers
 }
 
-func (e *lockedEvent) trigger(ctx context.Context) {
+func (e *lockedEvent) trigger(ctx context.Context) (context.Context, error) {
 	e.mu.Lock()
 	list := e.list
 	e.mu.Unlock()
-	list.trigger(ctx)
+	return list.trigger(ctx)
 }
 
-func (e *lockedEvent) replaceFirst(handler func(context.Context)) {
+func (e *lockedEvent) replaceFirst(handler pubsub.Handler) {
 	e.mu.Lock()
 	e.list = slices.Clone(e.list)
 	e.list[0] = handler
@@ -41,8 +49,8 @@ func (e *lockedEvent) replaceFirst(handler func(context.Context)) {
 
 type workload struct {
 	name         string
-	trigger      func(context.Context)
-	replaceFirst func(func(context.Context))
+	trigger      pubsub.Handler
+	replaceFirst func(pubsub.Handler)
 }
 
 func events(list handlers) []workload {
@@ -60,7 +68,7 @@ func events(list handlers) []workload {
 	return []workload{
 		{"Slice", list.trigger, nil},
 		{"Static", static.Trigger, nil},
-		{"Dynamic", dynamic.Trigger, func(handler func(context.Context)) { first.Replace(handler) }},
+		{"Dynamic", dynamic.Trigger, func(handler pubsub.Handler) { first.Replace(handler) }},
 		{"Mutex", locked.trigger, locked.replaceFirst},
 	}
 }
@@ -68,12 +76,13 @@ func events(list handlers) []workload {
 func TestDispatch(t *testing.T) {
 	var calls []int
 	ctx := t.Context()
-	record := func(n int) func(context.Context) {
-		return func(got context.Context) {
+	record := func(n int) pubsub.Handler {
+		return func(got context.Context) (context.Context, error) {
 			if got != ctx {
 				t.Fatal("trigger passed a different context")
 			}
 			calls = append(calls, n)
+			return got, nil
 		}
 	}
 	for _, event := range events(handlers{record(1), record(2)}) {
@@ -95,7 +104,7 @@ func BenchmarkTrigger(b *testing.B) {
 	for _, count := range []int{1, 8, 64} {
 		list := make(handlers, count)
 		for index := range list {
-			list[index] = func(context.Context) {}
+			list[index] = passContext
 		}
 		for _, event := range events(list) {
 			b.Run(fmt.Sprintf("%d/%s", count, event.name), func(b *testing.B) {
@@ -113,7 +122,7 @@ func BenchmarkTrigger(b *testing.B) {
 func BenchmarkReplaceAndTrigger(b *testing.B) {
 	list := make(handlers, 8)
 	for index := range list {
-		list[index] = func(context.Context) {}
+		list[index] = passContext
 	}
 	for _, event := range events(list) {
 		if event.replaceFirst == nil {
@@ -121,7 +130,7 @@ func BenchmarkReplaceAndTrigger(b *testing.B) {
 		}
 		b.Run(event.name, func(b *testing.B) {
 			ctx := b.Context()
-			handler := func(context.Context) {}
+			handler := passContext
 			b.ReportAllocs()
 			for b.Loop() {
 				event.replaceFirst(handler)
@@ -134,7 +143,7 @@ func BenchmarkReplaceAndTrigger(b *testing.B) {
 func BenchmarkParallelTrigger(b *testing.B) {
 	list := make(handlers, 8)
 	for index := range list {
-		list[index] = func(context.Context) {}
+		list[index] = passContext
 	}
 	for _, event := range events(list) {
 		b.Run(event.name, func(b *testing.B) {
@@ -149,3 +158,5 @@ func BenchmarkParallelTrigger(b *testing.B) {
 		})
 	}
 }
+
+func passContext(ctx context.Context) (context.Context, error) { return ctx, nil }
