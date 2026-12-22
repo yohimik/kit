@@ -45,3 +45,38 @@ func TestPoolIntegerKeyAllocations(t *testing.T) {
 		}
 	})
 }
+
+func TestVariableKeyAllocations(t *testing.T) {
+	ctx := t.Context()
+	var fixed pubsub.StaticPool
+	var mutable pubsub.DynamicPool
+	for i := range 8192 {
+		fixed.Subscribe(i, passContext)
+		mutable.Subscribe(i, passContext)
+	}
+	key := 4096
+	name := t.Name()
+	type label struct{ Name string }
+	for _, k := range []any{name, label{name}} {
+		fixed.Subscribe(k, passContext)
+		mutable.Subscribe(k, passContext)
+	}
+	t.Run("StaticPool", func(t *testing.T) {
+		if got := testing.AllocsPerRun(1000, func() {
+			fixed.Trigger(ctx, key)
+			fixed.Trigger(ctx, name)
+			fixed.Trigger(ctx, label{name})
+		}); got != 0 {
+			t.Errorf("variable keys allocated %.2f times", got)
+		}
+	})
+	t.Run("DynamicPool", func(t *testing.T) {
+		if got := testing.AllocsPerRun(1000, func() {
+			mutable.Trigger(ctx, key)
+			mutable.Trigger(ctx, name)
+			mutable.Trigger(ctx, label{name})
+		}); got != 0 {
+			t.Errorf("variable keys allocated %.2f times", got)
+		}
+	})
+}

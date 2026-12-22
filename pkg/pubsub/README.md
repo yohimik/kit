@@ -98,8 +98,16 @@ See the [examples](example_test.go), [event tests](integration_test.go) and [poo
 
 ## Performance
 
-Static pools read a fixed map after the first trigger. Dynamic pools publish handler snapshots independently for each key.
-Removal copies the remaining handlers. No callback runs under a registration lock.
+Use built-in `int` or `string` keys for frequent triggers. Both pools have dedicated lookups for these types.
+Other comparable keys, including defined types such as `type EventID int`, use the general lookup and retain their type identity.
+
+`StaticPool` reads fixed maps after the first trigger. `DynamicPool` divides its integer and string keys into
+shards that grow and shrink independently. Each shard serializes updates and publishes its new table atomically.
+Readers can finish on the previous table. No handler runs under a registration lock.
+
+The [allocation tests](alloc_test.go) cover trigger calls with variable keys. Registering and removing handlers,
+resizing tables and creating new contexts in a handler can allocate. Use a single event when callers already
+know which handler list to run.
 
 Run the package benchmarks and [dispatch comparisons](benchmarks) from the repository root.
 

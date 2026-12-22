@@ -95,3 +95,24 @@ func BenchmarkPoolRegistration(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkDynamicPoolResize(b *testing.B) {
+	for _, count := range []int{4096, 65536} {
+		keys := make([]any, count)
+		for index := range keys {
+			keys[index] = fmt.Sprintf("worker.%d", index)
+		}
+		b.Run(fmt.Sprintf("Keys/%d", count), func(b *testing.B) {
+			var pool pubsub.DynamicPool
+			b.ReportAllocs()
+			for b.Loop() {
+				for _, key := range keys {
+					pool.Subscribe(key, passContext)
+				}
+				for _, key := range keys {
+					pool.Unsubscribe(key, passContext)
+				}
+			}
+		})
+	}
+}

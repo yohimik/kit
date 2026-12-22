@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -282,4 +283,116 @@ func TestEndToEndStaticPoolConcurrentFreeze(t *testing.T) {
 	if got, want := calls.Load(), accepted.Load()*workers; got != want {
 		t.Fatalf("frozen registrations produced %d calls, want %d", got, want)
 	}
+}
+
+func TestEndToEndPoolKeyTypes(t *testing.T) {
+	type eventID int
+	type eventName string
+	type composite struct{ ID int }
+	keys := []any{0, "", -1, "1", 1, eventID(1), eventName("1"), composite{1}, "☀", int64(1)}
+	testPools(t, func(t *testing.T, pool poolx) {
+		ctx := t.Context()
+		var calls []any
+		for _, key := range keys {
+			handler := func(ctx context.Context) (context.Context, error) {
+				calls = append(calls, key)
+				return ctx, nil
+			}
+			if pool.Unsubscribe(key, handler) || !pool.Subscribe(key, handler) ||
+				!pool.Subscribe(key, passContext) || pool.Unsubscribe(key, nil) ||
+				!pool.Unsubscribe(key, passContext) || pool.Unsubscribe(key, passContext) {
+				t.Fatalf("wrong registration state for %#v (%T)", key, key)
+			}
+		}
+		for _, key := range keys {
+			if got, err := pool.Trigger(ctx, key); got != ctx || err != nil {
+				t.Fatalf("triggering %#v returned (%v, %v)", key, got, err)
+			}
+		}
+		if !slices.Equal(calls, keys) {
+			t.Fatalf("keys aliased: got %#v, want %#v", calls, keys)
+		}
+		if got, err := pool.Trigger(ctx, []int{}); got != ctx || err != pubsub.ErrInvalidEvent {
+			t.Fatalf("invalid key after first trigger returned (%v, %v)", got, err)
+		}
+	})
+}
+
+func TestEndToEndDynamicPoolResize(t *testing.T) {
+	const count = 8192
+	var pool pubsub.DynamicPool
+	ctx := t.Context()
+	if got, err := pool.Trigger(ctx, 0); got != ctx || err != nil {
+		t.Fatalf("empty pool returned (%v, %v)", got, err)
+	}
+	keys := make([]string, count)
+	for i := range keys {
+		keys[i] = "worker." + strconv.Itoa(i)
+	}
+	for range 2 {
+		for i, name := range keys {
+			if !pool.Subscribe(i, passContext) || !pool.Subscribe(name, passContext) {
+				t.Fatalf("failed to register key %d", i)
+			}
+		}
+		for i, name := range keys {
+			if !pool.Unsubscribe(i, passContext) || !pool.Unsubscribe(name, passContext) {
+				t.Fatalf("lost key %d during resize", i)
+			}
+			if pool.Unsubscribe(i, passContext) || pool.Unsubscribe(name, passContext) {
+				t.Fatalf("duplicate key %d after resize", i)
+			}
+		}
+	}
+	type label struct{ ID int }
+	key := label{1}
+	if !pool.Subscribe(key, passContext) || !pool.Unsubscribe(key, passContext) {
+		t.Fatal("failed to remove last composite key")
+	}
+	if got, err := pool.Trigger(ctx, key); got != ctx || err != nil {
+		t.Fatalf("missing key returned (%v,%v)", got, err)
+	}
+}
+
+func TestEndToEndDynamicPoolReadersDuringResize(t *testing.T) {
+	const workers, keysPerWorker = 4, 1024
+	var pool pubsub.DynamicPool
+	ctx := t.Context()
+	stable, cancel := context.WithCancel(ctx)
+	defer cancel()
+	handler := func(context.Context) (context.Context, error) { return stable, nil }
+	pool.Subscribe(-1, handler)
+	pool.Subscribe("stable", handler)
+	var group sync.WaitGroup
+	start := make(chan struct{})
+	for worker := range workers {
+		group.Go(func() {
+			<-start
+			for i := range keysPerWorker {
+				id := worker*keysPerWorker + i
+				pool.Subscribe(id, passContext)
+				pool.Subscribe(strconv.Itoa(id), passContext)
+			}
+			for i := range keysPerWorker {
+				id := worker*keysPerWorker + i
+				if !pool.Unsubscribe(id, passContext) || !pool.Unsubscribe(strconv.Itoa(id), passContext) {
+					t.Errorf("lost concurrent key %d", id)
+					return
+				}
+			}
+		})
+		group.Go(func() {
+			<-start
+			for range keysPerWorker * workers {
+				for _, key := range []any{-1, "stable"} {
+					if got, err := pool.Trigger(ctx, key); got != stable || err != nil {
+						t.Errorf("lost stable key %v while resizing", key)
+						return
+					}
+				}
+			}
+		})
+	}
+	close(start)
+	group.Wait()
 }

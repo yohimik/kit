@@ -5,8 +5,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"sync"
-	"sync/atomic"
 )
 
 const (
@@ -57,8 +55,10 @@ func (list handlerList) indexOf(handler Handler) int {
 // StaticPool freezes all events on the first Trigger with a valid key.
 // Its zero value is ready for concurrent use. Do not copy it after first use.
 type StaticPool struct {
-	gate   registrationGate
-	events map[any]handlerList
+	gate     registrationGate
+	events   map[any]handlerList
+	integers map[int]handlerList
+	strings  map[string]handlerList
 }
 
 // Subscribe appends handler to event before the pool freezes. It returns
@@ -72,10 +72,14 @@ func (p *StaticPool) Subscribe(event any, handler Handler) bool {
 	if p.gate.isFrozen.Load() {
 		return registrationRejected
 	}
-	if p.events == nil {
-		p.events = make(map[any]handlerList)
+	switch key := event.(type) {
+	case int:
+		addStaticHandler(&p.integers, key, handler)
+	case string:
+		addStaticHandler(&p.strings, key, handler)
+	default:
+		addStaticHandler(&p.events, key, handler)
 	}
-	p.events[event] = append(p.events[event], handler)
 	return registrationAccepted
 }
 
@@ -90,15 +94,33 @@ func (p *StaticPool) Unsubscribe(event any, handler Handler) bool {
 	if p.gate.isFrozen.Load() {
 		return subscriptionInactive
 	}
-	list := p.events[event]
+	switch key := event.(type) {
+	case int:
+		return removeStaticHandler(p.integers, key, handler)
+	case string:
+		return removeStaticHandler(p.strings, key, handler)
+	default:
+		return removeStaticHandler(p.events, key, handler)
+	}
+}
+
+func addStaticHandler[K comparable](table *map[K]handlerList, key K, handler Handler) {
+	if *table == nil {
+		*table = make(map[K]handlerList)
+	}
+	(*table)[key] = append((*table)[key], handler)
+}
+
+func removeStaticHandler[K comparable](events map[K]handlerList, event K, handler Handler) bool {
+	list := events[event]
 	index := list.indexOf(handler)
 	if index == missingHandlerIndex {
 		return subscriptionInactive
 	}
 	if len(list) == singleHandlerCount {
-		delete(p.events, event)
+		delete(events, event)
 	} else {
-		p.events[event] = slices.Delete(list, index, index+singleHandlerCount)
+		events[event] = slices.Delete(list, index, index+singleHandlerCount)
 	}
 	return subscriptionUpdated
 }
@@ -106,97 +128,21 @@ func (p *StaticPool) Unsubscribe(event any, handler Handler) bool {
 // Trigger freezes the pool and runs the handlers for event in registration order.
 // Missing keys return ctx and nil. Invalid keys return ctx and ErrInvalidEvent.
 func (p *StaticPool) Trigger(ctx context.Context, event any) (context.Context, error) {
-	if !isValidEvent(event) {
-		return ctx, ErrInvalidEvent
-	}
-	p.gate.freeze()
-	return p.events[event].trigger(ctx)
-}
-
-// DynamicPool keeps a separate snapshot per event. Changes take effect on the
-// next trigger. Its zero value is ready for concurrent use. Do not copy it after first use.
-type DynamicPool struct {
-	events sync.Map // event key to *poolEvent
-}
-
-type poolEvent struct {
-	mu      sync.Mutex
-	current atomic.Pointer[handlerList]
-}
-
-// Subscribe appends handler to event. Invalid keys and nil handlers return false.
-func (p *DynamicPool) Subscribe(event any, handler Handler) bool {
-	if handler == nil || !isValidEvent(event) {
-		return registrationRejected
-	}
-	for {
-		value, found := p.events.Load(event)
-		if !found {
-			entry := new(poolEvent)
-			entry.current.Store(newSingleHandler(handler))
-			value, found = p.events.LoadOrStore(event, entry)
-			if !found {
-				return registrationAccepted
-			}
+	if !p.gate.isFrozen.Load() {
+		if !isValidEvent(event) {
+			return ctx, ErrInvalidEvent
 		}
-		if value.(*poolEvent).add(handler) {
-			return registrationAccepted
+		p.gate.freeze()
+	}
+	switch key := event.(type) {
+	case int:
+		return p.integers[key].trigger(ctx)
+	case string:
+		return p.strings[key].trigger(ctx)
+	default:
+		if !isValidEvent(event) {
+			return ctx, ErrInvalidEvent
 		}
+		return p.events[event].trigger(ctx)
 	}
-}
-
-func (e *poolEvent) add(handler Handler) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	list := e.current.Load()
-	if list == nil {
-		// The last unsubscribe retired this entry. Retry against the current map.
-		return registrationRejected
-	}
-	e.current.Store(list.appendHandler(handler))
-	return registrationAccepted
-}
-
-// Unsubscribe removes the first matching registration from future triggers.
-// Pass the same saved function value used with Subscribe.
-func (p *DynamicPool) Unsubscribe(event any, handler Handler) bool {
-	if handler == nil || !isValidEvent(event) {
-		return subscriptionInactive
-	}
-	value, found := p.events.Load(event)
-	if !found {
-		return subscriptionInactive
-	}
-	entry := value.(*poolEvent)
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	list := entry.current.Load()
-	if list == nil {
-		return subscriptionInactive
-	}
-	index := list.indexOf(handler)
-	if index == missingHandlerIndex {
-		return subscriptionInactive
-	}
-	if len(*list) == singleHandlerCount {
-		entry.current.Store(nil)
-		p.events.Delete(event)
-	} else {
-		entry.current.Store(list.withoutHandler(index))
-	}
-	return subscriptionUpdated
-}
-
-// Trigger runs one snapshot for event in registration order.
-// Missing keys return ctx and nil. Invalid keys return ctx and ErrInvalidEvent.
-func (p *DynamicPool) Trigger(ctx context.Context, event any) (context.Context, error) {
-	if !isValidEvent(event) {
-		return ctx, ErrInvalidEvent
-	}
-	if value, found := p.events.Load(event); found {
-		if list := value.(*poolEvent).current.Load(); list != nil {
-			return list.trigger(ctx)
-		}
-	}
-	return ctx, nil
 }
