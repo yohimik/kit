@@ -22,7 +22,11 @@ func TestEndToEndProcessSignals(t *testing.T) {
 	send := kernel.NewProc("GenerateConsoleCtrlEvent")
 	s := graceful.Subscribe(t.Context())
 	defer s.Close()
-	for _, stage := range []<-chan struct{}{s.Soft(), s.Hard()} {
+	soft := make(chan struct{})
+	hard := make(chan struct{})
+	s.Soft(func() { close(soft) })
+	s.Hard(func() { close(hard) })
+	for _, stage := range []<-chan struct{}{soft, hard} {
 		if ok, _, err := send.Call(syscall.CTRL_BREAK_EVENT, uintptr(os.Getpid())); ok == 0 {
 			t.Fatalf("send Ctrl+Break to test process: %v", err)
 		}

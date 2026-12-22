@@ -5,32 +5,37 @@ Import `github.com/yohimik/kit/pkg/graceful`.
 
 ## Soft and hard shutdown
 
-The first delivered interrupt or termination request closes `Soft()`. A second closes `Hard()`, even if the same signal repeats.
-The application decides how to drain work and when to exit.
+Register callbacks with `Soft` and `Hard`. The listener calls the soft handlers on the first interrupt or termination request.
+The second request triggers the hard handlers, even when the signal repeats.
 
-For a worker pool, let `stopAccepting` stop intake immediately and let the last worker close `drained`.
-Call `cancelPending` on a second request or when the cleanup deadline expires.
+For a worker pool, stop accepting new work on the first signal. Cancel pending work on the second signal or
+when the cleanup deadline expires. Let the last worker close `drained`.
+Register the hard callback first so it is ready even if a soft request has already arrived.
 
 ```go
 s := graceful.Subscribe(ctx)
-defer s.Close()
-
-select {
-case <-ctx.Done():
-    return
-case <-s.Soft():
+s.Hard(func() { cancelPending() })
+s.Soft(func() {
+    defer s.Close()
     stopAccepting()
-}
-
-select {
-case <-drained:
-    return
-case <-s.Hard():
-case <-time.After(10 * time.Second):
-case <-ctx.Done():
-}
-cancelPending()
+    select {
+    case <-drained:
+    case <-ctx.Done():
+        cancelPending()
+    case <-time.After(10 * time.Second):
+        cancelPending()
+    }
+})
+s.Wait()
 ```
+
+- Register one or more callbacks per stage. Each registration runs once. Nil callbacks are ignored.
+- Handlers queued for the same stage run in registration order. The stages use independent workers so a slow soft callback cannot block escalation. With back-to-back signals, callbacks from different stages can overlap or start in either order. Make shared operations such as `cancelPending` safe to repeat.
+- A callback registered after its stage fires runs immediately in the registering goroutine. If the listener stops before a stage fires, it discards that stage's registrations.
+- Calling `Soft()` or `Hard()` without arguments returns the stage channel. It closes when the stage fires, before the queued callbacks finish.
+
+If your own Go interface declares `Soft() <-chan struct{}` or `Hard() <-chan struct{}`, update the signatures to
+`Soft(...func()) <-chan struct{}` and `Hard(...func()) <-chan struct{}`. The same change applies to explicitly typed method values.
 
 Signals can coalesce. Keep a cleanup deadline in case a second request never arrives.
 The library never calls `os.Exit`.
@@ -52,7 +57,10 @@ See [Go's signal documentation](https://pkg.go.dev/os/signal) and [Windows conso
 ## Stop listening
 
 The listener stops after two requests, context cancellation or `Close`. It unregisters only its own signal channel.
-`Done()` closes once cleanup finishes. Calling `Close` waits for that point and is safe to repeat.
+`Done()` closes when the listener releases its resources. `Close` waits for that point and is safe to repeat.
+`Wait` waits for the listener to stop and for all queued callbacks to return. After a single request, call
+`Close` when cleanup finishes so `Wait` can return without a second signal. A callback can call `Close` or
+register another callback. A queued callback must never call `Wait` on its own subscription.
 Stopping the listener leaves untriggered event channels open. Include a cancellation case when waiting on them.
 After the last subscription stops, further signals follow the process's usual handling.
 
@@ -66,15 +74,19 @@ signals := make(chan os.Signal, 2)
 s := graceful.NewSubscription(t.Context(), signals)
 defer s.Close()
 
+stopped := make(chan struct{})
+s.Soft(func() { close(stopped) })
+s.Hard(func() { cancelPending() })
+
 signals <- syscall.SIGTERM
-<-s.Soft()
+<-stopped
 signals <- os.Interrupt
-<-s.Hard()
+s.Wait()
 ```
 
 The caller owns the channel. Closing it ends the subscription. Other signals are ignored.
 An already canceled context leaves queued signals untouched.
-See the [integration tests](integration_test.go) for repeated signals, concurrent receivers and cancellation.
+See the [callback tests](callback_test.go) and [signal tests](integration_test.go) for escalation, concurrent registration and cancellation.
 
 ## Performance
 

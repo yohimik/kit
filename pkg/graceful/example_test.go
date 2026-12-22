@@ -14,13 +14,17 @@ func ExampleNewSubscription() {
 	s := graceful.NewSubscription(context.Background(), signals)
 	defer s.Close()
 
-	signals <- syscall.SIGTERM
-	<-s.Soft()
-	fmt.Println("stop accepting work")
+	stopped := make(chan struct{})
+	s.Soft(func() {
+		fmt.Println("stop accepting work")
+		close(stopped)
+	})
+	s.Hard(func() { fmt.Println("cancel pending work") })
 
+	signals <- syscall.SIGTERM
+	<-stopped
 	signals <- os.Interrupt
-	<-s.Hard()
-	fmt.Println("cancel pending work")
+	s.Wait()
 	// Output:
 	// stop accepting work
 	// cancel pending work

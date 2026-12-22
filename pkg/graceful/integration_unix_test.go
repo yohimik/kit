@@ -14,19 +14,23 @@ func TestEndToEndProcessSignals(t *testing.T) {
 	if os.Getenv(childSignalKey) == "listen" {
 		listener := graceful.Subscribe(t.Context())
 		defer listener.Close()
+		soft := make(chan struct{})
+		hard := make(chan struct{})
+		listener.Soft(func() { close(soft) })
+		listener.Hard(func() { close(hard) })
 		peer := graceful.Subscribe(t.Context())
 		peer.Close()
 
 		if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
 			t.Fatal(err)
 		}
-		waitForEvent(t, listener.Soft())
+		waitForEvent(t, soft)
 		waitForEvent(t, listener.Interrupt())
-		checkPending(t, listener.Hard(), listener.Terminate(), peer.Soft())
+		checkPending(t, hard, listener.Hard(), listener.Terminate(), peer.Soft())
 		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 			t.Fatal(err)
 		}
-		waitForEvent(t, listener.Hard())
+		waitForEvent(t, hard)
 		waitForEvent(t, listener.Terminate())
 		waitForEvent(t, listener.Done())
 		return

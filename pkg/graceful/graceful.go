@@ -9,15 +9,27 @@ import (
 	"syscall"
 )
 
-const shutdownStageCount = 2
+const (
+	shutdownStageCount = 2
+	noHandlers         = 0
+)
 
-// Subscription broadcasts shutdown events by closing channels. All receivers,
-// including late subscribers, observe the same events. Do not copy a Subscription.
+type stage struct {
+	event    chan struct{}
+	handlers []func()
+}
+
+// Subscription dispatches callbacks and broadcasts shutdown events.
+// Handlers registered before a stage run once in registration order on that
+// stage's worker. Late handlers run immediately in the caller. Nil handlers
+// are ignored. Methods are safe for concurrent use. Do not copy a Subscription.
 type Subscription struct {
 	interrupt chan struct{}
 	terminate chan struct{}
-	soft      chan struct{}
-	hard      chan struct{}
+	soft      stage
+	hard      stage
+	mu        sync.Mutex
+	callbacks sync.WaitGroup
 	done      chan struct{}
 	stop      chan struct{}
 	stopOnce  sync.Once
@@ -45,13 +57,13 @@ func newSubscription(ctx context.Context, signals <-chan os.Signal, unregister f
 	s := &Subscription{
 		interrupt: make(chan struct{}),
 		terminate: make(chan struct{}),
-		soft:      make(chan struct{}),
-		hard:      make(chan struct{}),
+		soft:      stage{event: make(chan struct{})},
+		hard:      stage{event: make(chan struct{})},
 		done:      make(chan struct{}),
 		stop:      make(chan struct{}),
 	}
 	go func() {
-		defer close(s.done)
+		defer s.finish()
 		if unregister != nil {
 			defer unregister()
 		}
@@ -62,7 +74,7 @@ func newSubscription(ctx context.Context, signals <-chan os.Signal, unregister f
 
 func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) {
 	var previous os.Signal
-	for _, stage := range [...]chan struct{}{s.soft, s.hard} {
+	for _, current := range [...]*stage{&s.soft, &s.hard} {
 		sig := s.nextSignal(ctx, signals)
 		if sig == nil {
 			return
@@ -75,7 +87,7 @@ func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) {
 				close(s.terminate)
 			}
 		}
-		close(stage)
+		s.dispatch(current)
 		previous = sig
 	}
 }
@@ -106,18 +118,82 @@ func (s *Subscription) Interrupt() <-chan struct{} { return s.interrupt }
 // Terminate closes on the first syscall.SIGTERM.
 func (s *Subscription) Terminate() <-chan struct{} { return s.terminate }
 
-// Soft closes on the first shutdown request. Begin cleanup here.
-func (s *Subscription) Soft() <-chan struct{} { return s.soft }
+// Soft subscribes handlers to the first shutdown request and returns its
+// broadcast channel. With no arguments it only returns the channel.
+func (s *Subscription) Soft(handlers ...func()) <-chan struct{} {
+	return s.subscribe(&s.soft, handlers)
+}
 
-// Hard closes on the second request, even if the signal repeats.
-// The caller decides how to interrupt cleanup or exit.
-func (s *Subscription) Hard() <-chan struct{} { return s.hard }
+// Hard subscribes handlers to the second request and returns its broadcast
+// channel. Hard handlers run independently of soft handlers, even on a repeated signal.
+func (s *Subscription) Hard(handlers ...func()) <-chan struct{} {
+	return s.subscribe(&s.hard, handlers)
+}
+
+func (s *Subscription) subscribe(current *stage, handlers []func()) <-chan struct{} {
+	if len(handlers) == noHandlers {
+		return current.event
+	}
+	s.mu.Lock()
+	// A delivered stage takes precedence over listener shutdown for late subscribers.
+	select {
+	case <-current.event:
+		s.mu.Unlock()
+		runHandlers(handlers)
+		return current.event
+	default:
+	}
+	select {
+	case <-s.done:
+	default:
+		current.handlers = append(current.handlers, handlers...)
+	}
+	s.mu.Unlock()
+	return current.event
+}
+
+func (s *Subscription) dispatch(current *stage) {
+	s.mu.Lock()
+	close(current.event)
+	handlers := current.handlers
+	current.handlers = nil
+	s.mu.Unlock()
+
+	// One worker per triggered stage keeps escalation independent of slow cleanup.
+	if len(handlers) != noHandlers {
+		s.callbacks.Go(func() { runHandlers(handlers) })
+	}
+}
+
+func runHandlers(handlers []func()) {
+	for _, handler := range handlers {
+		if handler != nil {
+			handler()
+		}
+	}
+}
+
+func (s *Subscription) finish() {
+	s.mu.Lock()
+	s.soft.handlers = nil
+	s.hard.handlers = nil
+	close(s.done)
+	s.mu.Unlock()
+}
+
+// Wait waits for the listener to stop and all queued handlers to return.
+// A handler may call Close but must not call Wait on its own subscription.
+func (s *Subscription) Wait() {
+	<-s.done
+	s.callbacks.Wait()
+}
 
 // Done closes after the listener stops and releases any OS handlers.
-// Stopping alone never closes any event channel.
+// It can close while handlers are running. Use Wait to join them.
 func (s *Subscription) Done() <-chan struct{} { return s.done }
 
-// Close stops the listener and waits for Done. Concurrent and repeated calls are safe.
+// Close stops the listener and waits for Done without waiting for handlers.
+// Concurrent and repeated calls are safe.
 func (s *Subscription) Close() {
 	s.stopOnce.Do(func() { close(s.stop) })
 	<-s.done
