@@ -1,8 +1,12 @@
 go 1.26
 
 use (
+	./pkg/clock
+	./pkg/clock/benchmarks
 	./pkg/config
 	./pkg/config/benchmarks
 	./pkg/flags
 	./pkg/flags/benchmarks
+	./pkg/graceful
+	./pkg/graceful/benchmarks
 )
