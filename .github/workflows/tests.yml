@@ -1,0 +1,46 @@
+name: Tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: Discover Go modules
+    runs-on: ubuntu-latest
+    outputs:
+      names: ${{ steps.modules.outputs.names }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: modules
+        run: |
+          set -eu
+          names=$(git ls-files ':(glob)pkg/*/go.mod' | jq -Rnec '[inputs | split("/")[1]] | select(length > 0)')
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: ${{ matrix.package }} / ${{ matrix.script }}
+    needs: packages
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        package: ${{ fromJSON(needs.packages.outputs.names) }}
+        script: [vet, 'test:unit', 'test:integration', 'test:benchmarks', 'test:race', build, bench, compare]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-dispat
+      - name: Run package script
+        env:
+          PACKAGE: ${{ matrix.package }}
+          SCRIPT: ${{ matrix.script }}
+        run: dispat exec "$SCRIPT" --for space:pkg --in "pkg:$PACKAGE"

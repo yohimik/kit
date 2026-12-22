@@ -1,0 +1,104 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kit-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Is there anything to release?
+    runs-on: ubuntu-latest
+    outputs:
+      releasing: ${{ steps.plan.outputs.releasing }}
+    steps:
+      - name: Require main
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-dispat
+      - id: plan
+        run: |
+          set -eu
+          status=0
+          dispat status --require-release --log-format json || status=$?
+          case "$status" in
+            0) echo "releasing=true" >> "$GITHUB_OUTPUT" ;;
+            3) echo "releasing=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+  tests:
+    name: Test all packages
+    needs: plan
+    if: needs.plan.outputs.releasing == 'true'
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    name: Run Dispat release
+    needs: [plan, tests]
+    if: needs.plan.outputs.releasing == 'true' && needs.tests.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      modules: ${{ steps.release.outputs.modules }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-dispat
+      - name: Verify the tested revision
+        run: test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+      - name: Release and identify the pushed modules
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          log="$RUNNER_TEMP/release.jsonl"
+          status=0
+          dispat release --require-release --log-format json > "$log" 2>&1 || status=$?
+          cat "$log"
+          modules=$(jq -Rnc '[
+            inputs | fromjson? | select(.message == "pushed release commit and tags")
+            | .tags[] | capture("^pkg/(?<package>[^/]+)/(?<version>v[^/]+)$")
+          ]' "$log")
+          echo "modules=$modules" >> "$GITHUB_OUTPUT"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          test "$modules" != '[]'
+
+  post-release:
+    name: Install ${{ matrix.package }} ${{ matrix.version }}
+    needs: release
+    # A failed release may still have pushed some modules.
+    if: ${{ !cancelled() && needs.release.outputs.modules != '' && needs.release.outputs.modules != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.release.outputs.modules) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-dispat
+      - name: Fetch and build the exact version in a clean consumer
+        env:
+          PACKAGE: ${{ matrix.package }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -eu
+          for delay in 0 10 30; do
+            sleep "$delay"
+            dispat exec verify-install --for space:pkg --in "pkg:$PACKAGE" -- "$VERSION" && exit 0
+          done
+          exit 1

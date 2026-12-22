@@ -1,0 +1,179 @@
+# Contributing to Kit
+
+Start with the README for the library you are changing.
+
+## Running checks
+
+The [Go workspace](go.work) links the modules for local development. Keep each module usable on its own.
+Keep dependencies for comparisons in the related package’s `benchmarks` module.
+
+Use Docker and Dispat v1.11.0-rc.15, the version pinned in [CI setup](.github/actions/setup-dispat/action.yml).
+Run commands from the repository root. Use `dispat --help` for help. Running bare `dispat` starts a release.
+
+```sh
+# Check every package in a checkout with Git history.
+dispat run check --since all
+
+# Check an individual package or run a single suite.
+dispat exec check --for space:pkg --in pkg:config
+dispat exec check --for space:pkg --in pkg:flags
+dispat exec test:race --for space:pkg --in pkg:config
+```
+
+The [root configuration](dispat.yaml) selects the Docker image.
+Define shared scripts once in [pkg/dispat.yaml](pkg/dispat.yaml). Keep shell commands short, POSIX-compatible and easy to read.
+Use `set -eu` in multi-step scripts and quote variable expansions.
+
+## Code style
+
+### Common rules for all languages
+
+Use small cohesive types, explicit dependencies, and abstractions at the boundary that needs them.
+Apply a pattern when it solves a concrete problem. Do not add factories, wrappers, or inheritance-like
+layers merely to give a pattern a name.
+
+Write code a person understands by reading it. Names, small functions and plain control flow should
+explain what the code does. Use comments only to explain why the code was written that way when the
+reason is unclear from the code. A constraint, trade-off, workaround or applicable specification section
+can justify a comment. Doc comments required for a published API and directives a tool reads are the
+other exceptions. Keep every comment short and readable by someone new to the code.
+
+Apply this to the code a change touches. Trim comments that only narrate the code you are changing.
+Leave unrelated code and its comments alone.
+
+#### Names, constants and errors
+
+- Use explicit, descriptive names. The wider a name's scope, the more context it must carry.
+  Package-level and exported names should be more descriptive than names used within a small local
+  block. Avoid unexplained abbreviations and generic names such as `data` or `obj` when a domain name
+  such as `keyPath` or `document` is available.
+- Declare every literal value, including strings, numbers and booleans, as a named constant at package
+  or module scope. Use the constant wherever that value is needed. Do not leave anonymous literals in
+  implementation code. Give each constant a logical domain name. A name such as `Five` merely repeats
+  the value.
+- Include the value's kind or measurement unit in the constant name. Examples include
+  `reloadTimeoutSeconds`, `maxEditBytes`, `expectedKeyCount` and `missingValueErrorFormat`.
+  Follow Go's exported and unexported casing conventions. Preserve the unit in conversions so a reader
+  can distinguish minutes, seconds and bytes at the use site.
+- Explain what is wrong with the affected value or state. Include safe identifying context, as in
+  `flag --port requires an integer` or `config file %q is unreadable: %w`. Messages such as
+  `check failed`, `checking data failed` or `checking data is error` leave the problem unexplained
+  and are unacceptable. Preserve the underlying cause without exposing credentials or secrets.
+- Name variables, parameters, fields and data types primarily with nouns or noun phrases that describe
+  what they hold or represent, such as `fileName`, `keyPath` or `editLocation`. Use plural nouns for
+  collections, such as `files` or `overrides`.
+- Reserve `i`, `j` and `k` for numeric loop counters or indexes. Name iterated values and map keys by
+  their meaning, such as `file`, `key` or `optionName`.
+
+#### Interfaces and type ownership
+
+- Name behavioral interfaces with an adjective describing their capability or an `x` suffix, such as
+  `Configurable` or `Loggerx`. Name implementations for their responsibility, such as `nopLogger`.
+  Parameter structs follow the Go rules below.
+- Keep types, interfaces, enums and related declarations in the same folder as the struct, component
+  or module that owns their business logic. For example, watcher options belong in
+  [config/watch](pkg/config/watch) even when other packages use them. Importing a type from multiple
+  places does not by itself make it global.
+- Put global types and models shared across independent parts of the application in a dedicated
+  `types/` or `models/` folder only when there is no specific owning component or module. Reuse the
+  existing folder for that purpose within the relevant project or package.
+
+#### Functions and control flow
+
+- Name action functions and methods with verbs, such as `ReadTree` or `ApplyEdits`.
+- Name functions after the specific work they perform, such as `DecodeObject`, `formatObjectPath`
+  or `ResolveEdit`. Do not use `Get` or `get` for a calculation, transformation or decision.
+  For example, `getObjectPath` hides the formatting step. Reserve `Get` and `get` for retrieving
+  an existing value, as `GetLogger` retrieves the logger from a context.
+- Name boolean variables and predicates as questions. Use `Is` or `is` for a singular subject and
+  `Are` or `are` for a plural subject. Examples include `IsSet`, `isEnabled`, `AreKeysUnique` and
+  `areFilesReadable`. A lookup returning a value and a presence boolean keeps its action name,
+  such as `LookupFold`.
+- Preserve published APIs. Introduce a preferred name with a documented deprecated alias or forwarding
+  function when a rename would break users. Required library and framework methods keep their contract
+  names.
+- Keep functions focused on one operation. Split a long function along meaningful validation, planning,
+  execution or cleanup boundaries. Do not fragment a readable operation into trivial helpers just to
+  lower its line count.
+- When a decision needs branching, move it into a focused, named function that returns the result
+  directly from each branch. Do not initialize a temporary variable and assign it separately in each
+  branch.
+- Prefer guard clauses and early `return` for invalid inputs, errors and completed cases. Keep the main
+  path flat and omit `else` after a branch that returns.
+- Use `continue` to skip irrelevant loop items and `break` as soon as the loop's work is complete.
+  Prefer these exits over nested conditionals or flags that only track whether to stop. Preserve
+  required cleanup on every exit path.
+- Keep mutable state owned by one component. Bound concurrency, close response bodies and files,
+  and stop timers and child processes on every exit path. Wait for child processes to exit.
+
+### Go
+
+- Use ordinary Go composition and define interfaces at the boundary that consumes them.
+- Name structs with nouns that describe their responsibility. Use Go's exported and unexported
+  casing conventions.
+- Start constructor names with `New` for exported functions or `new` for unexported functions,
+  such as `NewLoader` or `newRecorder`.
+- Name methods that convert a value to a specific type after the target type, such as
+  `Level.String()` for a string conversion.
+- Keep positional parameter lists short. Prefer at most two parameters and require a separate,
+  descriptively named parameter struct when there are more than three. An optional `context.Context`
+  does not count toward this limit. Keep it first and outside the struct. Construct parameter structs
+  with named fields so adding a field does not change argument order at call sites.
+- Return errors that identify the invalid value, unexpected state or unmet condition, together with
+  safe context. Define error messages and format strings as named package-level constants. Wrap causes
+  with `%w` when callers need to inspect them. Never ignore cleanup errors that could leave file
+  contents, watcher state, a release lock or published state ambiguous.
+- Pass the caller's context through cancellable work. Use a bounded detached context only for
+  documented finalization that must survive cancellation.
+- Format Go with `gofmt`.
+
+#### Naming review and exceptions
+
+Review exported predicates, behavioral interfaces and implementation types against the rules above.
+Check that a predicate uses the appropriate question prefix, an interface describes a capability or
+ends in `x`, and an implementation uses a concrete noun. Reviewers must also judge whether the noun
+describes the type's actual responsibility.
+
+Document each exception and its reason on the declaration. Use `//namingcheck:exempt <reason>` in
+its doc comment, as in [config/log.go](pkg/config/log.go). Valid reasons include a method required
+by an external contract such as `sort.Interface`, a method fixed by a cross-package interface, or a
+deprecated alias or forwarder preserving a published API. Keep compatibility declarations together
+where the package already does so, as in [config/compatibility.go](pkg/config/compatibility.go).
+For a temporary exception, begin the reason with `pending` and identify the review responsible for
+the rename.
+
+## Library behavior
+
+- Keep parsing and decoding free of reflection. Use explicit field tables and typed setters.
+- Preserve the difference between an omitted setting and an explicit false, zero, empty string or empty list. Only flags supplied by the caller produce overrides.
+- Keep case-insensitive lookup, duplicate detection and error ordering deterministic. Test changes to reference resolution with real files.
+- Keep the last good configuration after a failed reload. Respect cancellation and release file watches when the watcher closes.
+- Use the caller’s logger. Use trace for individual operations, debug for decisions, info for outcomes, warn for recoverable conditions and error for failures. Include safe paths or key names. Never log credentials, raw flag values or complete environments.
+
+## Tests and benchmarks
+
+Add a regression test for each fix. Exercise success, failure and cancellation where applicable. Keep fixtures and expected results easy to compare.
+Use `TestEndToEnd` as the prefix for integration tests. The [test workflow](.github/workflows/tests.yml) discovers modules under `pkg/*/go.mod` and runs each package and script combination as a separate parallel job on pushes, pull requests and before release.
+
+The `check` script covers vet, unit tests, integration tests, comparison correctness tests, the race detector and builds.
+`test:integration` runs only end-to-end tests. `test:benchmarks` verifies the comparison suites without timing them.
+
+Keep benchmarks beside the code they measure. Use `b.ReportAllocs()` and retain allocation budgets.
+Run the package benchmarks and comparisons separately.
+
+```sh
+dispat exec test:benchmarks --for space:pkg --in pkg:config
+dispat exec bench --for space:pkg --in pkg:config
+dispat exec compare --for space:pkg --in pkg:flags
+```
+
+Support speed or allocation claims with before-and-after measurements. Record the revisions, inputs, Go version, hardware and benchmark settings. Use identical workloads and report time and allocations per operation.
+
+## Documentation and releases
+
+Keep the [main README](README.md) focused on the package list. Put usage, examples and behavior changes in the relevant package README.
+Report review findings and checks in the conversation or pull request. Keep standalone review reports out of the repository.
+
+Maintainers start the [release workflow](.github/workflows/release.yml) from `main`. It checks for releasable changes before testing every package.
+Dispat runs unit and integration stages in parallel, builds, then pushes module tags of the form `pkg/<name>/v<version>`.
+The final job fetches each pushed version into a clean consumer module and builds it.

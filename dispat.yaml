@@ -1,0 +1,24 @@
+runtime:
+  type: docker
+  image: golang:1.26.12-trixie@sha256:b2c8c53becd3d01a624909c470eb30447fd04bbdd6785b24dfc6ec9842f73045
+
+spaces:
+  pkg:
+    path: pkg
+
+concurrency: [0, 1]
+
+changelog:
+  enabled: true
+  dependencyLink: auto
+  commitRefs: {placement: suffix, link: auto}
+commit:
+  enabled: true
+  push: true
+  name: github-actions[bot]
+  email: github-actions[bot]@users.noreply.github.com
+github:
+  enabled: true
+  allPackages: true
+  dependencyLink: auto
+  commitRefs: {placement: suffix, link: auto}

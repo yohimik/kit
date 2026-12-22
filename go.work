@@ -1,0 +1,8 @@
+go 1.26
+
+use (
+	./pkg/config
+	./pkg/config/benchmarks
+	./pkg/flags
+	./pkg/flags/benchmarks
+)

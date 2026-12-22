@@ -1,0 +1,479 @@
+package watch
+
+// The watcher: what makes it reload, what makes it stop, and that stopping
+// takes its goroutine with it.
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/yohimik/kit/pkg/config"
+)
+
+const (
+	watchTimeout     = 10 * time.Second
+	testDebounce     = 10 * time.Millisecond
+	shutdownTimeout  = 5 * time.Second
+	coalescingWindow = 150 * time.Millisecond
+	updateBufferSize = 16
+	pollInterval     = 10 * time.Millisecond
+	directoryMode    = 0o755
+	fileMode         = 0o644
+)
+
+type appConfig struct {
+	Name string
+}
+
+func appFields(dst *appConfig) config.Fields {
+	return config.Fields{"name": config.String(&dst.Name)}
+}
+
+func writeFile(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), directoryMode); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(body), fileMode); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// replaceFile writes a file the way a careful writer does: a temp file beside
+// it and a rename. It is the case a watch on the file itself would miss.
+func replaceFile(t *testing.T, path, body string) {
+	t.Helper()
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(body), fileMode); err != nil {
+		t.Fatalf("write %s: %v", tmp, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+}
+
+// loader is the Load a caller writes: read the tree, decode it, hand back the
+// value and the files it came from.
+func loader(path string) func(context.Context) (appConfig, []string, error) {
+	l := config.NewLoader(config.Options{})
+	return func(ctx context.Context) (appConfig, []string, error) {
+		tree, err := l.ReadTree(ctx, path)
+		if err != nil {
+			return appConfig{}, nil, err
+		}
+		var cfg appConfig
+		if err := config.DecodeObject(tree.Settings(l, nil), "", appFields(&cfg)); err != nil {
+			return appConfig{}, nil, err
+		}
+		return cfg, tree.Files, nil
+	}
+}
+
+// updates collects what the watcher hands back, so a test can wait for a
+// value rather than for a duration.
+type updates struct {
+	ch chan appConfig
+}
+
+func newUpdates() *updates { return &updates{ch: make(chan appConfig, updateBufferSize)} }
+
+func (u *updates) on(cfg appConfig) { u.ch <- cfg }
+
+func (u *updates) next(t *testing.T) appConfig {
+	t.Helper()
+	select {
+	case cfg := <-u.ch:
+		return cfg
+	case <-time.After(watchTimeout):
+		t.Fatal("no reload within ten seconds")
+		return appConfig{}
+	}
+}
+
+func start(ctx context.Context, t *testing.T, opts Options[appConfig]) *Watcher[appConfig] {
+	t.Helper()
+	w, err := Start(ctx, opts)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return w
+}
+
+func TestStartLoadsOnceAndReportsItsFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "first"}`)
+
+	w := start(t.Context(), t, Options[appConfig]{Load: loader(path)})
+	if got := w.Value().Name; got != "first" {
+		t.Errorf("value = %q", got)
+	}
+	if files := w.Files(); len(files) != 1 || files[0] != path {
+		t.Errorf("files = %#v", files)
+	}
+
+	_, err := Start(t.Context(), Options[appConfig]{Load: loader(filepath.Join(dir, "absent.json"))})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err = %v, want the load's own failure", err)
+	}
+}
+
+func TestReloadOnWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "first"}`)
+	seen := newUpdates()
+
+	w := start(t.Context(), t, Options[appConfig]{
+		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on,
+	})
+	writeFile(t, path, `{"name": "second"}`)
+
+	if got := seen.next(t).Name; got != "second" {
+		t.Errorf("update = %q", got)
+	}
+	if got := w.Value().Name; got != "second" {
+		t.Errorf("value = %q", got)
+	}
+}
+
+func TestReloadOnAnAtomicReplace(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "first"}`)
+	seen := newUpdates()
+
+	start(t.Context(), t, Options[appConfig]{
+		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on,
+	})
+	replaceFile(t, path, `{"name": "replaced"}`)
+
+	if got := seen.next(t).Name; got != "replaced" {
+		t.Errorf("update = %q", got)
+	}
+}
+
+func TestReloadOnARefTarget(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	frag := filepath.Join(dir, "cfg", "name.json")
+	writeFile(t, frag, `"first"`)
+	writeFile(t, path, `{"name": {"$ref": "./cfg/name.json"}}`)
+	seen := newUpdates()
+
+	w := start(t.Context(), t, Options[appConfig]{
+		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on,
+	})
+	if len(w.Files()) != 2 {
+		t.Fatalf("files = %#v", w.Files())
+	}
+	writeFile(t, frag, `"second"`)
+
+	if got := seen.next(t).Name; got != "second" {
+		t.Errorf("update = %q", got)
+	}
+}
+
+func TestWatchSetFollowsTheFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	old := filepath.Join(dir, "old", "name.json")
+	fresh := filepath.Join(dir, "new", "name.json")
+	writeFile(t, old, `"from-old"`)
+	writeFile(t, fresh, `"from-new"`)
+	writeFile(t, path, `{"name": {"$ref": "./old/name.json"}}`)
+	seen := newUpdates()
+
+	w := start(t.Context(), t, Options[appConfig]{
+		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on,
+	})
+	writeFile(t, path, `{"name": {"$ref": "./new/name.json"}}`)
+	if got := seen.next(t).Name; got != "from-new" {
+		t.Fatalf("update = %q", got)
+	}
+
+	writeFile(t, fresh, `"changed"`)
+	if got := seen.next(t).Name; got != "changed" {
+		t.Errorf("the new fragment is watched: %q", got)
+	}
+	if files := w.Files(); len(files) != 2 || files[1] != fresh {
+		t.Errorf("files = %#v", files)
+	}
+}
+
+func TestDebounceCoalesces(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "first"}`)
+
+	var loads atomic.Int64
+	inner := loader(path)
+	seen := newUpdates()
+	start(t.Context(), t, Options[appConfig]{
+		Load: func(ctx context.Context) (appConfig, []string, error) {
+			loads.Add(1)
+			return inner(ctx)
+		},
+		Debounce: coalescingWindow,
+		OnUpdate: seen.on,
+	})
+
+	for i := 0; i < 20; i++ {
+		writeFile(t, path, `{"name": "burst"}`)
+	}
+	writeFile(t, path, `{"name": "last"}`)
+
+	if got := seen.next(t).Name; got != "last" {
+		t.Errorf("update = %q", got)
+	}
+	// One load at Start, and one for the whole flurry. A slow machine may
+	// split the burst across two windows; three would mean no debouncing.
+	if got := loads.Load(); got > 3 {
+		t.Errorf("%d loads for one burst", got)
+	}
+}
+
+func TestReloadFailureKeepsTheLastGoodValue(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "good"}`)
+
+	failures := make(chan error, 4)
+	w := start(t.Context(), t, Options[appConfig]{
+		Load:     loader(path),
+		Debounce: testDebounce,
+		OnError:  func(err error) { failures <- err },
+	})
+	writeFile(t, path, "{not json")
+
+	select {
+	case err := <-failures:
+		if err == nil {
+			t.Fatal("want the load's error")
+		}
+	case <-time.After(watchTimeout):
+		t.Fatal("no failure reported")
+	}
+	if got := w.Value().Name; got != "good" {
+		t.Errorf("value = %q, want the last good one", got)
+	}
+}
+
+func TestCloseIsIdempotentAndTakesTheGoroutine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "first"}`)
+
+	before := runtime.NumGoroutine()
+	w, err := Start(t.Context(), Options[appConfig]{Load: loader(path)})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	select {
+	case <-w.Done():
+	default:
+		t.Fatal("Close returned before the goroutine finished")
+	}
+	// Closing twice is a no-op rather than a panic on a closed channel.
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Go(func() {
+			if err := w.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	waitForGoroutines(t, before)
+}
+
+func TestCancellingTheContextStopsTheWatcher(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "first"}`)
+
+	before := runtime.NumGoroutine()
+	ctx, cancel := context.WithCancel(t.Context())
+	w, err := Start(ctx, Options[appConfig]{Load: loader(path)})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	cancel()
+	select {
+	case <-w.Done():
+	case <-time.After(watchTimeout):
+		t.Fatal("the goroutine outlived its context")
+	}
+	// And Close after the context already stopped it still returns.
+	if err := w.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	waitForGoroutines(t, before)
+}
+
+// waitForGoroutines is the hand-rolled leak check: the count comes back to
+// where it started, allowing for the runtime's own housekeeping to settle.
+func waitForGoroutines(t *testing.T, before int) {
+	t.Helper()
+	deadline := time.Now().Add(shutdownTimeout)
+	for {
+		runtime.GC()
+		got := runtime.NumGoroutine()
+		if got <= before {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("%d goroutines, started from %d", got, before)
+			return
+		}
+		time.Sleep(pollInterval)
+	}
+}
+
+func TestEventsOfAWatch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "first"}`)
+
+	rec := &recorder{}
+	seen := newUpdates()
+	w := start(t.Context(), t, Options[appConfig]{
+		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on, Logger: rec,
+	})
+	if !rec.isRecorded(config.EventWatchStarted) {
+		t.Errorf("events = %v", rec.events())
+	}
+	writeFile(t, path, `{"name": "second"}`)
+	seen.next(t)
+	if !rec.isRecorded(config.EventWatchReloaded) {
+		t.Errorf("events = %v", rec.events())
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.isRecorded(config.EventWatchStopped) {
+		t.Errorf("events = %v", rec.events())
+	}
+}
+
+// recorder is the caller's logger, as a fake.
+type recorder struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (r *recorder) Enabled(config.Level) bool { return true }
+
+func (r *recorder) Log(_ config.Level, event string, _ ...config.Field) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seen = append(r.seen, event)
+}
+
+func (r *recorder) events() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.seen...)
+}
+
+func (r *recorder) isRecorded(event string) bool {
+	for _, e := range r.events() {
+		if e == event {
+			return true
+		}
+	}
+	return false
+}
+
+func TestNegativeDebounceReloadsAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "first"}`)
+	seen := newUpdates()
+
+	start(t.Context(), t, Options[appConfig]{
+		Load: loader(path), Debounce: -1, OnUpdate: seen.on,
+	})
+	writeFile(t, path, `{"name": "second"}`)
+
+	// Every event reloads, so the value arrives and goes on arriving.
+	for i := 0; i < 20; i++ {
+		if seen.next(t).Name == "second" {
+			return
+		}
+	}
+	t.Error("no reload carried the new value")
+}
+
+func TestFirstNamesNothingWhenThereIsNothing(t *testing.T) {
+	if got := first(nil); got != "" {
+		t.Errorf("first(nil) = %q", got)
+	}
+	w := start(t.Context(), t, Options[appConfig]{
+		Load: func(context.Context) (appConfig, []string, error) { return appConfig{Name: "n"}, nil, nil },
+	})
+	if got := w.Value().Name; got != "n" {
+		t.Errorf("value = %q", got)
+	}
+	if files := w.Files(); len(files) != 0 {
+		t.Errorf("files = %#v", files)
+	}
+}
+
+func TestStartRequiresLoader(t *testing.T) {
+	if _, err := Start(t.Context(), Options[appConfig]{}); err == nil {
+		t.Fatal("Start accepted a missing Load callback")
+	}
+}
+
+func TestCloseCancelsBlockedReload(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	writeFile(t, path, "name: initial")
+	started := make(chan struct{})
+	isFirstLoad := true
+	w := start(ctx, t, Options[appConfig]{
+		Load: func(ctx context.Context) (appConfig, []string, error) {
+			if isFirstLoad {
+				isFirstLoad = false
+				return appConfig{Name: "initial"}, []string{path}, nil
+			}
+			close(started)
+			<-ctx.Done()
+			return appConfig{}, nil, ctx.Err()
+		},
+		OnError: func(err error) { t.Errorf("shutdown triggered OnError: %v", err) },
+	})
+	defer cancel()
+	replaceFile(t, path, "name: changed")
+	select {
+	case <-started:
+	case <-time.After(watchTimeout):
+		t.Fatal("reload never started")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- w.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(shutdownTimeout):
+		t.Fatal("Close did not cancel the in-flight reload")
+	}
+}

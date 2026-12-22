@@ -1,0 +1,618 @@
+package config
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	toml "github.com/pelletier/go-toml/v2"
+	yaml "gopkg.in/yaml.v3"
+)
+
+const (
+	unchangedEdit             = true
+	editErrorFormat           = "%s: %w"
+	backupErrorFormat         = "saving backup: %s could not be replaced: %w"
+	keyDepthStep              = 1
+	editDepthErrorFormat      = "$ref nesting is more than %d files deep at %s"
+	composedEditErrorFormat   = "%w; write %s beside the %s, or leave the %s as the whole value"
+	mergedEditErrorFormat     = "%w; write %s beside the %s, or point the %s at a single file"
+	objectPathErrorFormat     = "%s: %s is not an object"
+	stringPathErrorFormat     = "%s: %s.%s is not a string"
+	noIndentPrefix            = ""
+	newlineByte               = '\n'
+	unknownFormatErrorMessage = "unknown config format"
+	jsonNullToken             = "null"
+	emptyJSONArray            = "[]"
+	yamlIndentSpaces          = 2
+	unsupportedYAMLTypePrefix = "cannot marshal type: "
+	firstByteOffset           = 0
+	jsonWhitespace            = " \t\n\r"
+	jsonKeySeparator          = ": "
+	lineSeparator             = "\n"
+	jsonObjectPrefix          = "{"
+	jsonEntrySeparator        = ",\n"
+	jsonObjectOpen            = '{'
+	rootDepth                 = 0
+	jsonRootErrorMessage      = "top level is not an object"
+	jsonObjectErrorFormat     = "key %q is not an object"
+	topLevelKeyDepth          = 1
+	missingKeyErrorFormat     = "key %s not found"
+	missingByteOffset         = -1
+	jsonClosingBraceBytes     = 1
+	jsonValuePrefixChars      = ": \t\n\r"
+	jsonArrayOpen             = '['
+	jsonObjectClose           = '}'
+	jsonArrayClose            = ']'
+	indentWhitespace          = " \t"
+	defaultJSONIndent         = "  "
+	yamlRootErrorMessage      = "top level is not a mapping"
+	yamlMappingErrorFormat    = "key %q is not a mapping"
+	yamlValueOffset           = 1
+	yamlPairSize              = 2
+	missingYAMLIndex          = -1
+	temporaryFileSuffix       = ".tmp-"
+	emptyFileMode             = 0
+	overflowProbeBytes        = 1
+	editSizeErrorFormat       = "%s: refusing to rewrite a file larger than %d bytes"
+	symlinkErrorFormat        = "%s: refusing to rewrite a symbolic link"
+	irregularFileErrorFormat  = "%s: refusing to rewrite a non-regular file"
+)
+
+// BackupSuffix is appended to the config file name for the pre-edit copy.
+const BackupSuffix = ".backup"
+
+// Edit is one key of a config file and the value to write there.
+type Edit struct {
+	// KeyPath selects an existing value or a new top-level key. An empty path replaces the
+	// entire document.
+	KeyPath []string
+	// Value is rendered in the file's own format.
+	Value any
+}
+
+// ApplyEdits writes one backup for the batch. JSON preserves surrounding bytes.
+// YAML is re-encoded and TOML returns ErrTOMLEdit.
+func ApplyEdits(ctx context.Context, path string, edits []Edit) error {
+	p, err := PrepareEdits(ctx, path, edits)
+	if err != nil {
+		return err
+	}
+	if err := contextError(ctx); err != nil {
+		return err
+	}
+	return p.Commit()
+}
+
+// PreparedEdit holds the original and replacement bytes until Commit.
+type PreparedEdit struct {
+	Path        string
+	original    []byte
+	replacement []byte
+	mode        os.FileMode
+	isUnchanged bool
+	log         Loggerx
+}
+
+// PrepareEdits renders every edit against the file's current bytes without
+// writing anything — the validating half of ApplyEdits.
+func PrepareEdits(ctx context.Context, path string, edits []Edit) (*PreparedEdit, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+	log := GetLogger(ctx)
+	p := &PreparedEdit{Path: path, isUnchanged: unchangedEdit, log: log}
+	if len(edits) == noEntries {
+		return p, nil
+	}
+	content, mode, err := readEditTarget(path)
+	if err != nil {
+		return nil, err
+	}
+	format := strings.ToLower(filepath.Ext(path))
+	out := content
+	if format == tomlExtension {
+		return nil, ErrTOMLEdit
+	}
+	for _, edit := range edits {
+		if err := contextError(ctx); err != nil {
+			return nil, err
+		}
+		out, err = renderEdit(format, out, edit)
+		if err != nil {
+			return nil, fmt.Errorf(editErrorFormat, path, err)
+		}
+	}
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
+	isChanged := !bytes.Equal(out, content)
+	if log.Enabled(LevelDebug) {
+		log.Log(LevelDebug, EventEditPrepared, Str(pathFieldKey, path), Num(editsFieldKey, len(edits)),
+			Flag(changedFieldKey, isChanged))
+	}
+	if !isChanged {
+		return p, nil
+	}
+	if err := requireEditTarget(path); err != nil {
+		return nil, err
+	}
+	return &PreparedEdit{Path: path, original: content, replacement: out, mode: mode, log: log}, nil
+}
+
+// Commit saves the backup and then replaces the target. Each rename is atomic. Unchanged
+// files are skipped.
+func (p *PreparedEdit) Commit() error {
+	if p.isUnchanged {
+		return nil
+	}
+	if err := refuseEditTarget(p.Path); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(p.Path+BackupSuffix, p.original, p.mode); err != nil {
+		return fmt.Errorf(backupErrorFormat, p.Path+BackupSuffix, err)
+	}
+	if err := writeFileAtomic(p.Path, p.replacement, p.mode); err != nil {
+		return err
+	}
+	if p.log != nil && p.log.Enabled(LevelInfo) {
+		p.log.Log(LevelInfo, EventEditCommitted, Str(pathFieldKey, p.Path),
+			Str(backupFieldKey, p.Path+BackupSuffix))
+	}
+	return nil
+}
+
+// RenderKeyTOML renders one value nested under its key path — the paste-ready
+// fallback for the TOML configs the writers refuse.
+func RenderKeyTOML(keyPath []string, value any) (string, error) {
+	wrapped := value
+	for i := len(keyPath) - keyDepthStep; i >= firstIndex; i-- {
+		wrapped = map[string]any{keyPath[i]: wrapped}
+	}
+	out, err := toml.Marshal(wrapped)
+	return string(out), err
+}
+
+// ResolveEdit follows references to the file and key path that own an edit. Ambiguous merged
+// values return an error.
+func (l *Loader) ResolveEdit(ctx context.Context, path string, keyPath []string) (string, []string, error) {
+	l = l.loader()
+	return l.resolveEdit(ctx, editLocation{path: path, keyPath: keyPath})
+}
+
+type editLocation struct {
+	path     string
+	keyPath  []string
+	followed int
+}
+
+func (l *Loader) resolveEdit(ctx context.Context, location editLocation) (string, []string, error) {
+	path, keyPath, followed := location.path, location.keyPath, location.followed
+	if followed > l.opts.MaxRefDepth {
+		return emptyPath, nil, fmt.Errorf(editDepthErrorFormat, l.opts.MaxRefDepth, path)
+	}
+	doc, err := l.decodeFile(ctx, l.logger(ctx), path)
+	if err != nil {
+		return emptyPath, nil, &FileError{Path: path, Err: err}
+	}
+	node, ok := doc.(map[string]any)
+	if !ok {
+		return path, keyPath, nil
+	}
+	for depth, key := range keyPath {
+		_, value, isFound := LookupFold(node, key)
+		if !isFound {
+			return path, keyPath, nil
+		}
+		child, ok := value.(map[string]any)
+		if !ok {
+			return path, keyPath, nil
+		}
+		targets, isRef, err := l.readRefTargets(child)
+		if err != nil {
+			return emptyPath, nil, &KeyError{File: path,
+				Key: strings.Join(keyPath[:depth+keyDepthStep], DefaultKeyDelim), Err: err}
+		}
+		if !isRef {
+			node = child
+			continue
+		}
+		rest := keyPath[depth+keyDepthStep:]
+		if len(child) > referenceKeyCount {
+			// The keys beside the reference are the nearer layer, so one of
+			// them holding what comes next settles it here.
+			if len(rest) == noEntries {
+				return emptyPath, nil, &KeyError{File: path,
+					Key: strings.Join(keyPath[:depth+keyDepthStep], DefaultKeyDelim),
+					Err: fmt.Errorf(composedEditErrorFormat,
+						ErrRefEdit, keyPath[len(keyPath)-keyDepthStep], l.opts.RefKey, l.opts.RefKey)}
+			}
+			if _, isSibling := FoldKey(child, rest[firstIndex]); isSibling {
+				return path, keyPath, nil
+			}
+		}
+		if len(targets) > singleTargetCount {
+			// The value is merged from every file the reference names, so no
+			// one of them can be handed the write.
+			return emptyPath, nil, &KeyError{File: path,
+				Key: strings.Join(keyPath[:depth+keyDepthStep], DefaultKeyDelim),
+				Err: fmt.Errorf(mergedEditErrorFormat,
+					ErrMultiRefEdit, keyPath[len(keyPath)-keyDepthStep], l.opts.RefKey, l.opts.RefKey)}
+		}
+		return l.resolveEdit(ctx, editLocation{path: resolveReferencePath(targets[firstIndex], path), keyPath: rest, followed: followed + singleTargetCount})
+	}
+	return path, keyPath, nil
+}
+
+// StringMapAt reads a string-valued object at keyPath. A missing key returns nil.
+func (l *Loader) StringMapAt(ctx context.Context, path string, keyPath []string) (map[string]string, error) {
+	l = l.loader()
+	t, err := l.ReadTree(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	node := t.Root
+	for depth, key := range keyPath {
+		_, value, ok := LookupFold(node, key)
+		if !ok {
+			return nil, nil
+		}
+		child, ok := value.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf(objectPathErrorFormat, path,
+				strings.Join(keyPath[:depth+keyDepthStep], DefaultKeyDelim))
+		}
+		node = child
+	}
+	out := make(map[string]string, len(node))
+	for key, value := range node {
+		text, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf(stringPathErrorFormat, path,
+				strings.Join(keyPath, DefaultKeyDelim), key)
+		}
+		out[key] = text
+	}
+	return out, nil
+}
+
+func renderEdit(format string, content []byte, edit Edit) ([]byte, error) {
+	switch format {
+	case jsonExtension:
+		if len(edit.KeyPath) == noEntries {
+			rendered, err := renderJSON(edit.Value, noIndentPrefix, detectJSONIndent(content))
+			if err != nil {
+				return nil, err
+			}
+			return append(rendered, newlineByte), nil
+		}
+		return replaceValueJSON(content, edit.KeyPath, edit.Value)
+	case yamlExtension, shortYAMLExtension:
+		if len(edit.KeyPath) == noEntries {
+			return renderYAML(edit.Value)
+		}
+		return replaceValueYAML(content, edit.KeyPath, edit.Value)
+	default:
+		return nil, errors.New(unknownFormatErrorMessage)
+	}
+}
+
+func renderJSON(value any, prefix, indent string) ([]byte, error) {
+	rendered, err := json.MarshalIndent(value, prefix, indent)
+	if err != nil {
+		return nil, err
+	}
+	// A cleared list must remain a list when loaded again.
+	if bytes.Equal(bytes.TrimSpace(rendered), []byte(jsonNullToken)) {
+		return []byte(emptyJSONArray), nil
+	}
+	return rendered, nil
+}
+
+func renderYAML(value any) ([]byte, error) {
+	var buf bytes.Buffer
+	encoder := yaml.NewEncoder(&buf)
+	encoder.SetIndent(yamlIndentSpaces)
+	err := encodeYAML(func() error { return encoder.Encode(value) })
+	if err := errors.Join(err, encoder.Close()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// yaml.v3 panics for unsupported types. Preserve unrelated panics from user marshalers.
+func encodeYAML(encode func() error) (err error) {
+	defer func() {
+		recovered := recover()
+		if recovered == nil {
+			return
+		}
+		message, ok := recovered.(string)
+		if !ok || !strings.HasPrefix(message, unsupportedYAMLTypePrefix) {
+			panic(recovered)
+		}
+		err = errors.New(message)
+	}()
+	return encode()
+}
+
+type byteSpan struct {
+	start, end int64
+}
+
+func replaceValueJSON(content []byte, keyPath []string, value any) ([]byte, error) {
+	indent := detectJSONIndent(content)
+	rendered, err := renderJSON(value, strings.Repeat(indent, len(keyPath)), indent)
+	if err != nil {
+		return nil, err
+	}
+	span, err := findJSONSpan(content, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	if span.start >= firstByteOffset {
+		return splice(content, span, rendered), nil
+	}
+
+	key, err := json.Marshal(keyPath[firstIndex])
+	if err != nil {
+		return nil, err
+	}
+	head := bytes.TrimRight(content[:span.end], jsonWhitespace)
+	span.start = int64(len(head))
+	entry := selectJSONSeparator(head, indent) + string(key) + jsonKeySeparator + string(rendered) + lineSeparator
+	return splice(content, span, []byte(entry)), nil
+}
+
+func selectJSONSeparator(head []byte, indent string) string {
+	if bytes.HasSuffix(head, []byte(jsonObjectPrefix)) {
+		return lineSeparator + indent
+	}
+	return jsonEntrySeparator + indent
+}
+
+func splice(content []byte, span byteSpan, replacement []byte) []byte {
+	out := make([]byte, initialLength, int64(len(content))-(span.end-span.start)+int64(len(replacement)))
+	out = append(out, content[:span.start]...)
+	out = append(out, replacement...)
+	return append(out, content[span.end:]...)
+}
+
+// A missing top-level key can be inserted just before the closing brace.
+func findJSONSpan(content []byte, keyPath []string) (byteSpan, error) {
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.UseNumber()
+	for depth, key := range keyPath {
+		token, err := decoder.Token()
+		if err != nil {
+			return byteSpan{}, err
+		}
+		if token != json.Delim(jsonObjectOpen) {
+			if depth == rootDepth {
+				return byteSpan{}, errors.New(jsonRootErrorMessage)
+			}
+			return byteSpan{}, fmt.Errorf(jsonObjectErrorFormat, keyPath[depth-keyDepthStep])
+		}
+		isFound, err := seekJSONKey(decoder, key)
+		if err != nil {
+			return byteSpan{}, err
+		}
+		if !isFound {
+			if len(keyPath) != topLevelKeyDepth {
+				return byteSpan{}, fmt.Errorf(missingKeyErrorFormat, strings.Join(keyPath, DefaultKeyDelim))
+			}
+			if _, err := decoder.Token(); err != nil {
+				return byteSpan{}, err
+			}
+			return byteSpan{start: missingByteOffset, end: decoder.InputOffset() - jsonClosingBraceBytes}, nil
+		}
+	}
+	afterKey := decoder.InputOffset()
+	if err := skipJSONValue(decoder); err != nil {
+		return byteSpan{}, err
+	}
+	end := decoder.InputOffset()
+	value := bytes.TrimLeft(content[afterKey:end], jsonValuePrefixChars)
+	return byteSpan{start: end - int64(len(value)), end: end}, nil
+}
+
+func seekJSONKey(decoder *json.Decoder, key string) (bool, error) {
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return lookupMiss, err
+		}
+		name, _ := token.(string)
+		if strings.EqualFold(name, key) {
+			return lookupHit, nil
+		}
+		if err := skipJSONValue(decoder); err != nil {
+			return lookupMiss, err
+		}
+	}
+	return lookupMiss, nil
+}
+
+func skipJSONValue(dec *json.Decoder) error {
+	depth := rootDepth
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case jsonObjectOpen, jsonArrayOpen:
+				depth++
+			case jsonObjectClose, jsonArrayClose:
+				depth--
+			}
+		}
+		if depth == rootDepth {
+			return nil
+		}
+	}
+}
+
+// detectJSONIndent reads the file's indent unit from its first indented line;
+// two spaces when the file gives no hint.
+func detectJSONIndent(content []byte) string {
+	for _, line := range bytes.Split(content, []byte(lineSeparator)) {
+		trimmed := bytes.TrimLeft(line, indentWhitespace)
+		if len(trimmed) == noEntries || len(trimmed) == len(line) {
+			continue
+		}
+		return string(line[:len(line)-len(trimmed)])
+	}
+	return defaultJSONIndent
+}
+
+func replaceValueYAML(content []byte, keyPath []string, value any) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(content, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Content) == noEntries || doc.Content[firstIndex].Kind != yaml.MappingNode {
+		return nil, errors.New(yamlRootErrorMessage)
+	}
+	var rendered yaml.Node
+	if err := encodeYAML(func() error { return rendered.Encode(value) }); err != nil {
+		return nil, err
+	}
+	node := doc.Content[firstIndex]
+	for depth, key := range keyPath {
+		index := findYAMLValueIndex(node, key)
+		if index < firstIndex {
+			if len(keyPath) != topLevelKeyDepth {
+				return nil, fmt.Errorf(missingKeyErrorFormat, strings.Join(keyPath, DefaultKeyDelim))
+			}
+			keyNode := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
+			node.Content = append(node.Content, keyNode, &rendered)
+			break
+		}
+		if depth == len(keyPath)-keyDepthStep {
+			node.Content[index] = &rendered
+			break
+		}
+		node = node.Content[index]
+		if node.Kind != yaml.MappingNode {
+			return nil, fmt.Errorf(yamlMappingErrorFormat, key)
+		}
+	}
+	return renderYAML(&doc)
+}
+
+func findYAMLValueIndex(node *yaml.Node, key string) int {
+	for i := firstIndex; i+yamlValueOffset < len(node.Content); i += yamlPairSize {
+		if strings.EqualFold(node.Content[i].Value, key) {
+			return i + yamlValueOffset
+		}
+	}
+	return missingYAMLIndex
+}
+
+func writeFileAtomic(path string, content []byte, mode os.FileMode) (err error) {
+	if err := refuseEditTarget(path); err != nil {
+		return err
+	}
+	// The temporary file must share a filesystem with the rename target.
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+temporaryFileSuffix)
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(name))
+		}
+	}()
+	if err := errors.Join(writeAndSync(tmp, content), tmp.Close()); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, mode); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
+}
+
+func writeAndSync(file *os.File, content []byte) error {
+	written, err := file.Write(content)
+	if err != nil {
+		return err
+	}
+	if written != len(content) {
+		return io.ErrShortWrite
+	}
+	return file.Sync()
+}
+
+const maxEditBytes = 16 << 20
+
+// Read one extra byte to distinguish an exact fit from a truncated file.
+func readEditTarget(path string) (content []byte, mode os.FileMode, err error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, emptyFileMode, err
+	}
+	if err := refuseEditMode(path, info.Mode()); err != nil {
+		return nil, emptyFileMode, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, emptyFileMode, err
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, emptyFileMode, err
+	}
+	if err := refuseEditMode(path, opened.Mode()); err != nil {
+		return nil, emptyFileMode, err
+	}
+	content, err = io.ReadAll(io.LimitReader(f, maxEditBytes+overflowProbeBytes))
+	if err != nil {
+		return nil, emptyFileMode, err
+	}
+	if len(content) > maxEditBytes {
+		return nil, emptyFileMode, fmt.Errorf(editSizeErrorFormat, path, maxEditBytes)
+	}
+	return content, opened.Mode().Perm(), nil
+}
+
+func refuseEditTarget(path string) error {
+	if err := requireEditTarget(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// requireEditTarget refuses anything at path but an existing regular file.
+func requireEditTarget(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	return refuseEditMode(path, info.Mode())
+}
+
+// refuseEditMode is the one admission rule both the read and the writes apply,
+// worded as the manifest writer words it.
+func refuseEditMode(path string, mode os.FileMode) error {
+	if mode&os.ModeSymlink != emptyFileMode {
+		return fmt.Errorf(symlinkErrorFormat, path)
+	}
+	if !mode.IsRegular() {
+		return fmt.Errorf(irregularFileErrorFormat, path)
+	}
+	return nil
+}

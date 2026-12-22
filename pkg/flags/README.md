@@ -1,0 +1,91 @@
+# flags
+
+Parse long options into a map that can be passed directly to `config.Tree.Settings` or `config.MergeOverrides`.
+The parser uses only the Go standard library. The pflag adapter lives in a separate package so programs using the native parser do not link pflag.
+
+```go
+set := flags.Set{
+    "log-level":   {Key: "logLevel"},
+    "verbose":     {Kind: flags.Bool},
+    "port":        {Key: "server.port", Kind: flags.Int},
+    "concurrency": {Kind: flags.List},
+}
+overrides, rest, err := set.Parse(os.Args[1:])
+```
+
+- Option names omit the leading `--`. An empty `Key` uses the option name.
+- Use `--port 8080` or `--port=8080`. Use the equals form for values beginning with `--`.
+- A bare `--verbose` means true. Write `--verbose=false` to override a true value.
+- Scalars use the last occurrence. Lists split on commas and accumulate across occurrences. `--concurrency=` clears the list.
+- Parsing stops at the first positional argument or after `--`. The remaining arguments are returned in `rest`.
+- An empty command line returns nil overrides. An error discards all partial results.
+
+## Existing pflag or Cobra commands
+
+Import `github.com/yohimik/kit/pkg/flags/pflagbind`. Given a parsed `*pflag.FlagSet` named `fs`, map config paths to registered flag names.
+
+```go
+bindings := pflagbind.Bindings{
+    "concurrency": "concurrency",
+    "logLevel":    "log-level",
+    "logFormat":   "log-format",
+}
+settings := tree.Settings(loader, bindings.Overrides(fs))
+```
+
+The adapter ignores missing and unchanged flags. It uses `Value.String()` for scalars and `SliceValue.GetSlice()` for lists, so `--concurrency 4,2` decodes through `config.Ints`. Treat returned lists as read-only because pflag can share its backing storage.
+
+For repeated reads, call `bound := bindings.Bind(fs)` once after registration, then call `bound.Overrides()` after parsing. Rebind if the command replaces or adds flags. Read the set only while it is stable.
+
+## Combine flags, environment variables and files
+
+Import `context`, `github.com/yohimik/kit/pkg/config` and `github.com/yohimik/kit/pkg/flags`.
+Pass arguments without the executable name. Explicit flags win over the environment, and both take precedence over the file.
+Use the same config path spelling across override layers.
+
+```go
+type Options struct {
+    LogLevel    string
+    Concurrency []int
+}
+
+func load(ctx context.Context, path string, args []string, dst *Options) error {
+    cli, _, err := (flags.Set{
+        "log-level":   {Key: "logLevel"},
+        "concurrency": {Kind: flags.List},
+    }).Parse(args)
+    if err != nil {
+        return err
+    }
+    env, err := (config.EnvBinding{
+        Prefix: "APP_",
+        Keys:   []string{"logLevel", "concurrency"},
+    }).Overrides(ctx)
+    if err != nil {
+        return err
+    }
+    loader := config.NewLoader(config.Options{})
+    tree, err := loader.ReadTree(ctx, path)
+    if err != nil {
+        return err
+    }
+    values := tree.Settings(loader, config.MergeOverrides(env, cli))
+    return config.DecodeObject(values, "", config.Fields{
+        "loglevel":    config.String(&dst.LogLevel),
+        "concurrency": config.Ints(&dst.Concurrency),
+    })
+}
+```
+
+For example, `--concurrency 4,2` sets the integer list to `[4, 2]`. Omitting `--log-level` keeps `APP_LOGLEVEL` or the file's value.
+
+## Performance
+
+Run the parsing and binding benchmarks from the repository root.
+
+```sh
+dispat exec bench --for space:pkg --in pkg:flags
+dispat exec compare --for space:pkg --in pkg:flags
+```
+
+The [comparison suite](benchmarks) measures command-line parsing and override construction against Go's flag and pflag.

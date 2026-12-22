@@ -1,0 +1,44 @@
+tagFormat: pkg/{name}/v{version}
+isBuildWaitingPublish: true
+autoVersion:
+  enabled: true
+  syncLock: [go-mod-tidy]
+
+scripts:
+  vet: &vet go vet ./...
+  test:unit: &unit go test -mod=readonly -skip '^TestEndToEnd' ./...
+  test:integration: &integration go test -mod=readonly -run '^TestEndToEnd' ./...
+  test:benchmarks: &benchmarks go -C benchmarks test -vet=all -mod=readonly ./...
+  test:race: &race go test -race ./...
+  build: &build go build -mod=readonly ./...
+  check: [*vet, *unit, *integration, *benchmarks, *race, *build]
+
+  bench: go test -mod=readonly -run '^$' -bench . -benchmem ./...
+  compare: go -C benchmarks test -mod=readonly -run '^$' -bench . -benchmem -benchtime=250ms -count=5
+
+  go-mod-tidy: go mod tidy
+  verify-install: |-
+    set -eu
+    export GOPRIVATE=github.com/yohimik/kit
+    module=$(go list -find -f '{{.Module.Path}}' .)
+    cd "$(mktemp -d)"
+    go mod init example.com/consumer
+    go work init .
+    verify() {
+      go get "$module/...@$1"
+      test "$(go list -m -f '{{.Version}}' "$module")" = "$1"
+      go build -mod=readonly "$module/..."
+    }
+    verify
+
+# Dispat records and pushes the module tags after the build succeeds.
+flow:
+  unit: {script: 'test:unit', before: build, parallel: integration}
+  integration: {script: 'test:integration', before: build}
+  build: build
+
+github:
+  footer:
+    - line: ["---", ""]
+    - line:
+        - "[pkg.go.dev](https://pkg.go.dev/github.com/yohimik/kit/pkg/${DISPAT_PACKAGE}@v${DISPAT_NEW_VERSION})"

@@ -1,0 +1,80 @@
+// Package pflagbind adapts existing pflag and Cobra flag sets to
+// config.Overrides. It does not register flags or parse arguments.
+package pflagbind
+
+import "github.com/spf13/pflag"
+
+const initialBindingCount = 0
+
+// Bindings maps config paths to registered flag names without leading dashes.
+type Bindings map[string]string
+
+// Overrides returns the values explicitly set in fs. Nil sets, missing flags
+// and untouched defaults contribute nothing. A nil map means no overrides.
+// The result is directly assignable to config.Overrides.
+func (b Bindings) Overrides(fs *pflag.FlagSet) map[string]any {
+	if fs == nil {
+		return nil
+	}
+	var out map[string]any
+	for key, name := range b {
+		f := fs.Lookup(name)
+		if f == nil || !f.Changed {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]any)
+		}
+		out[key] = readFlagValue(f)
+	}
+	return out
+}
+
+// Bound holds resolved flag pointers for repeated reads of the same set.
+type Bound struct {
+	entries []entry
+}
+
+type entry struct {
+	key  string
+	flag *pflag.Flag
+}
+
+// Bind resolves names once after flag registration. Parsing may happen
+// later. Bind again if flags are added or replaced.
+func (b Bindings) Bind(fs *pflag.FlagSet) Bound {
+	if fs == nil {
+		return Bound{}
+	}
+	entries := make([]entry, initialBindingCount, len(b))
+	for key, name := range b {
+		if f := fs.Lookup(name); f != nil {
+			entries = append(entries, entry{key: key, flag: f})
+		}
+	}
+	return Bound{entries: entries}
+}
+
+// Overrides reads current values with the same rules as Bindings.Overrides.
+func (b Bound) Overrides() map[string]any {
+	var out map[string]any
+	for _, e := range b.entries {
+		if !e.flag.Changed {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]any)
+		}
+		out[e.key] = readFlagValue(e.flag)
+	}
+	return out
+}
+
+// Keep pflag's element boundaries. A printed list such as "[4,2]" cannot
+// be decoded as two integers. GetSlice may return flag-owned storage.
+func readFlagValue(f *pflag.Flag) any {
+	if list, ok := f.Value.(pflag.SliceValue); ok {
+		return list.GetSlice()
+	}
+	return f.Value.String()
+}
