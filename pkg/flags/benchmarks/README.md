@@ -13,10 +13,11 @@ Each iteration of `BenchmarkArgsToOverrides` declares four options, parses `--lo
 
 Five 250 ms runs per implementation with Go 1.26.12 on Linux arm64 under Docker Desktop on an Apple M5.
 The range shows the lowest and highest time per operation across those runs.
-See the [fixture](compare_test.go) and [dependency versions](go.mod).
+The measured Git blobs were `6aa1f2c` for [flags.go](../flags.go) and `1e7c83b` for the [fixture](compare_test.go).
+See the [dependency versions](go.mod).
 
 | Implementation | Median ns/op | Range (ns/op) | Bytes/op | Allocations/op |
 | --- | ---: | ---: | ---: | ---: |
-| Kit | 210.7 | 209.8–212.4 | 360 | 4 |
-| Go `flag` | 601.8 | 597.6–619.9 | 1,328 | 19 |
-| `pflag` 1.0.10 + Kit adapter | 902.5 | 896.1–916 | 2,096 | 29 |
+| Kit | 216.3 | 214.2–221.6 | 360 | 4 |
+| Go `flag` | 618.8 | 615.9–619.9 | 1,328 | 19 |
+| `pflag` 1.0.10 + Kit adapter | 923.8 | 913.7–1,038 | 2,096 | 29 |

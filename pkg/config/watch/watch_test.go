@@ -477,3 +477,113 @@ func TestCloseCancelsBlockedReload(t *testing.T) {
 		t.Fatal("Close did not cancel the in-flight reload")
 	}
 }
+
+func TestEndToEndMissingWatchDirectory(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing", "app.json")
+	w, err := Start(t.Context(), Options[appConfig]{
+		Load: func(context.Context) (appConfig, []string, error) {
+			return appConfig{}, []string{missing}, nil
+		},
+	})
+	if w != nil {
+		t.Cleanup(func() {
+			if err := w.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if err == nil || w != nil {
+		t.Fatal("started without a watch on the configuration directory")
+	}
+}
+
+func TestEndToEndRetargetFailureKeepsLastWatch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	added := filepath.Join(dir, "extra", "part.json")
+	missing := filepath.Join(dir, "missing", "part.json")
+	writeFile(t, added, `{}`)
+	writeFile(t, path, `{"name":"old"}`)
+	seen := newUpdates()
+	failures := make(chan error, updateBufferSize)
+	load := loader(path)
+	rec := &recorder{}
+	w := start(t.Context(), t, Options[appConfig]{
+		Load: func(ctx context.Context) (appConfig, []string, error) {
+			value, files, err := load(ctx)
+			if value.Name == "broken" {
+				return value, []string{added, missing}, nil
+			}
+			return value, files, err
+		},
+		OnUpdate: seen.on, OnError: func(err error) { failures <- err },
+		Debounce: testDebounce, Logger: rec,
+	})
+	replaceFile(t, path, `{"name":"broken"}`)
+	select {
+	case err := <-failures:
+		if err == nil || !rec.isRecorded(config.EventWatchReloadFailed) {
+			t.Fatalf("watch failure: %v, events: %v", err, rec.events())
+		}
+	case update := <-seen.ch:
+		t.Fatalf("published an unwatchable configuration: %+v", update)
+	case <-time.After(watchTimeout):
+		t.Fatal("no failure reported")
+	}
+	if files := w.Files(); w.Value().Name != "old" || len(files) != 1 || files[0] != path {
+		t.Fatalf("lost previous snapshot: %v, %v", w.Value(), files)
+	}
+	for _, watched := range w.fs.WatchList() {
+		if watched == filepath.Dir(added) {
+			t.Fatalf("failed reload leaked watch on %s", watched)
+		}
+	}
+	replaceFile(t, path, `{"name":"recovered"}`)
+	if got := seen.next(t).Name; got != "recovered" {
+		t.Fatalf("unable to recover through original watch: %s", got)
+	}
+}
+
+func TestStartCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	opts := Options[appConfig]{Load: func(context.Context) (appConfig, []string, error) {
+		cancel()
+		return appConfig{}, nil, nil
+	}}
+	for range 2 {
+		if w, err := Start(ctx, opts); w != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled start returned %v, %v", w, err)
+		}
+	}
+}
+
+func TestEndToEndWatchErrorRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.json")
+	writeFile(t, path, `{"name":"old"}`)
+	rec := &recorder{}
+	failures := make(chan error, updateBufferSize)
+	seen := newUpdates()
+	w := start(t.Context(), t, Options[appConfig]{
+		Load: loader(path), OnUpdate: seen.on, Debounce: testDebounce, Logger: rec,
+		OnError: func(err error) { failures <- err },
+	})
+	failure := errors.New("watch backend lost events")
+	select {
+	case w.fs.Errors <- failure:
+	case <-time.After(watchTimeout):
+		t.Fatal("watcher did not read backend errors")
+	}
+	select {
+	case err := <-failures:
+		if !errors.Is(err, failure) || !rec.isRecorded(config.EventWatchFailed) {
+			t.Fatalf("backend failure: %v, events: %v", err, rec.events())
+		}
+	case <-time.After(watchTimeout):
+		t.Fatal("backend error was dropped")
+	}
+	replaceFile(t, path, `{"name":"new"}`)
+	if got := seen.next(t).Name; got != "new" {
+		t.Fatalf("did not recover after backend error: %s", got)
+	}
+}

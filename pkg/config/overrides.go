@@ -47,6 +47,11 @@ func (o Overrides) applyTo(out map[string]any, delim string) {
 		if existing, isFound := FoldKey(node, last); isFound && existing != last {
 			delete(node, existing)
 		}
+		// A later override can descend into this object and change it.
+		if object, ok := o[key].(map[string]any); ok {
+			node[last] = cloneMap(object)
+			continue
+		}
 		node[last] = o[key]
 	}
 }

@@ -19,7 +19,8 @@ const (
 	wholeNumberTypeLabel = "a whole number"
 	trueIntegerValue     = 1
 	inferIntegerBase     = 0
-	integerBits          = 64
+	integerBits          = strconv.IntSize
+	integerRangeLabel    = "an integer in the platform int range"
 	numberTypeLabel      = "a number"
 	defaultBooleanValue  = false
 	booleanTypeLabel     = "true or false"
@@ -73,10 +74,17 @@ func parseWeakInt(val any) (int, string) {
 	case int:
 		return t, validConversion
 	case int64:
+		if t < math.MinInt || t > math.MaxInt {
+			return defaultIntegerValue, integerRangeLabel
+		}
 		return int(t), validConversion
 	case float64:
 		if t != math.Trunc(t) {
 			return defaultIntegerValue, wholeNumberTypeLabel
+		}
+		// MaxInt rounds up when converted to float64 on 64-bit platforms.
+		if t < math.MinInt || t >= -math.MinInt {
+			return defaultIntegerValue, integerRangeLabel
 		}
 		return int(t), validConversion
 	case bool:

@@ -281,3 +281,15 @@ func TestWeakReaders(t *testing.T) {
 		}
 	})
 }
+
+func TestLookupFoldPrefersExactThenSortedSpelling(t *testing.T) {
+	keys := map[string]int{"PORT": 1, "Port": 2, "port": 3}
+	for range 50 {
+		if name, value, ok := LookupFold(keys, "pOrT"); !ok || name != "PORT" || value != 1 {
+			t.Fatalf("ambiguous lookup returned %q, %d", name, value)
+		}
+		if name, value, ok := LookupFold(keys, "port"); !ok || name != "port" || value != 3 {
+			t.Fatalf("exact lookup returned %q, %d", name, value)
+		}
+	}
+}

@@ -5,20 +5,22 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 )
 
 const shutdownStageCount = 2
 
 // Subscription broadcasts shutdown events by closing channels. All receivers,
-// including late subscribers, observe the same events.
+// including late subscribers, observe the same events. Do not copy a Subscription.
 type Subscription struct {
 	interrupt chan struct{}
 	terminate chan struct{}
 	soft      chan struct{}
 	hard      chan struct{}
 	done      chan struct{}
-	cancel    context.CancelFunc
+	stop      chan struct{}
+	stopOnce  sync.Once
 }
 
 // Subscribe listens for os.Interrupt and syscall.SIGTERM until the second
@@ -39,21 +41,19 @@ func NewSubscription(ctx context.Context, signals <-chan os.Signal) *Subscriptio
 	return newSubscription(ctx, signals, nil)
 }
 
-func newSubscription(ctx context.Context, signals <-chan os.Signal, stop func()) *Subscription {
-	ctx, cancel := context.WithCancel(ctx)
+func newSubscription(ctx context.Context, signals <-chan os.Signal, unregister func()) *Subscription {
 	s := &Subscription{
 		interrupt: make(chan struct{}),
 		terminate: make(chan struct{}),
 		soft:      make(chan struct{}),
 		hard:      make(chan struct{}),
 		done:      make(chan struct{}),
-		cancel:    cancel,
+		stop:      make(chan struct{}),
 	}
 	go func() {
 		defer close(s.done)
-		defer cancel()
-		if stop != nil {
-			defer stop()
+		if unregister != nil {
+			defer unregister()
 		}
 		s.listen(ctx, signals)
 	}()
@@ -63,7 +63,7 @@ func newSubscription(ctx context.Context, signals <-chan os.Signal, stop func())
 func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) {
 	var previous os.Signal
 	for _, stage := range [...]chan struct{}{s.soft, s.hard} {
-		sig := nextSignal(ctx, signals)
+		sig := s.nextSignal(ctx, signals)
 		if sig == nil {
 			return
 		}
@@ -80,9 +80,11 @@ func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) {
 	}
 }
 
-func nextSignal(ctx context.Context, signals <-chan os.Signal) os.Signal {
+func (s *Subscription) nextSignal(ctx context.Context, signals <-chan os.Signal) os.Signal {
 	for ctx.Err() == nil {
 		select {
+		case <-s.stop:
+			return nil
 		case <-ctx.Done():
 			return nil
 		case sig, ok := <-signals:
@@ -117,6 +119,6 @@ func (s *Subscription) Done() <-chan struct{} { return s.done }
 
 // Close stops the listener and waits for Done. Concurrent and repeated calls are safe.
 func (s *Subscription) Close() {
-	s.cancel()
+	s.stopOnce.Do(func() { close(s.stop) })
 	<-s.done
 }

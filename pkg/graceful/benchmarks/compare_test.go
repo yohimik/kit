@@ -54,3 +54,77 @@ func BenchmarkSubscribeAndStop(b *testing.B) {
 		})
 	}
 }
+
+type shutdown struct {
+	soft, hard, done <-chan struct{}
+}
+
+func listenKit(ctx context.Context, signals <-chan os.Signal) shutdown {
+	s := graceful.NewSubscription(ctx, signals)
+	return shutdown{soft: s.Soft(), hard: s.Hard(), done: s.Done()}
+}
+
+func listenContexts(ctx context.Context, signals <-chan os.Signal) shutdown {
+	soft, cancelSoft := context.WithCancel(ctx)
+	hard, cancelHard := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancelSoft()
+		defer cancelHard()
+		for _, cancel := range [...]context.CancelFunc{cancelSoft, cancelHard} {
+			select {
+			case <-ctx.Done():
+				return
+			case <-signals:
+				cancel()
+			}
+		}
+	}()
+	return shutdown{soft: soft.Done(), hard: hard.Done(), done: done}
+}
+
+var listeners = []struct {
+	name   string
+	listen func(context.Context, <-chan os.Signal) shutdown
+}{
+	{"Kit", listenKit},
+	{"WithCancel", listenContexts},
+}
+
+func TestShutdownStages(t *testing.T) {
+	for _, tc := range listeners {
+		t.Run(tc.name, func(t *testing.T) {
+			signals := make(chan os.Signal, signalBufferSize)
+			s := tc.listen(t.Context(), signals)
+			signals <- os.Interrupt
+			<-s.soft
+			select {
+			case <-s.hard:
+				t.Fatal("first signal reached both stages")
+			default:
+			}
+			signals <- syscall.SIGTERM
+			<-s.hard
+			<-s.done
+		})
+	}
+}
+
+func BenchmarkShutdownStages(b *testing.B) {
+	for _, tc := range listeners {
+		b.Run(tc.name, func(b *testing.B) {
+			ctx := b.Context()
+			signals := make(chan os.Signal, signalBufferSize)
+			b.ReportAllocs()
+			for b.Loop() {
+				s := tc.listen(ctx, signals)
+				signals <- os.Interrupt
+				<-s.soft
+				signals <- syscall.SIGTERM
+				<-s.hard
+				<-s.done
+			}
+		})
+	}
+}

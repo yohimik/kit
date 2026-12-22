@@ -7,6 +7,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yohimik/kit/pkg/graceful"
@@ -154,4 +155,35 @@ func TestEndToEndConcurrentClose(t *testing.T) {
 		waitForEvent(t, s.Done())
 		checkPending(t, s.Soft(), s.Hard(), s.Interrupt(), s.Terminate())
 	}
+}
+
+func TestEndToEndCloseDuringSoftShutdown(t *testing.T) {
+	signals := make(chan os.Signal, 1)
+	s := graceful.NewSubscription(t.Context(), signals)
+	defer s.Close()
+	signals <- os.Interrupt
+	waitForEvent(t, s.Soft())
+	s.Close()
+	waitForEvent(t, s.Done())
+	signals <- syscall.SIGTERM
+	checkPending(t, s.Terminate(), s.Hard())
+	if len(signals) != 1 {
+		t.Fatal("listener read from its input after Close")
+	}
+}
+
+func TestEndToEndCancelDuringSoftShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		signals := make(chan os.Signal, 1)
+		s := graceful.NewSubscription(ctx, signals)
+		defer s.Close()
+		signals <- syscall.SIGTERM
+		waitForEvent(t, s.Soft())
+		synctest.Wait()
+		cancel()
+		waitForEvent(t, s.Done())
+		checkPending(t, s.Hard(), s.Interrupt())
+	})
 }

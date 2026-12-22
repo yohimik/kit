@@ -18,6 +18,7 @@ import (
 const (
 	unchangedEdit             = true
 	editErrorFormat           = "%s: %w"
+	staleEditErrorFormat      = "%s: configuration contents or permissions changed since the edit was prepared"
 	backupErrorFormat         = "saving backup: %s could not be replaced: %w"
 	keyDepthStep              = 1
 	editDepthErrorFormat      = "$ref nesting is more than %d files deep at %s"
@@ -40,6 +41,8 @@ const (
 	jsonEntrySeparator        = ",\n"
 	jsonObjectOpen            = '{'
 	rootDepth                 = 0
+	invalidJSONErrorMessage   = "cannot edit a key in an invalid JSON document"
+	multipleYAMLErrorMessage  = "cannot edit a key in a multi-document YAML stream"
 	jsonRootErrorMessage      = "top level is not an object"
 	jsonObjectErrorFormat     = "key %q is not an object"
 	topLevelKeyDepth          = 1
@@ -147,13 +150,18 @@ func PrepareEdits(ctx context.Context, path string, edits []Edit) (*PreparedEdit
 }
 
 // Commit saves the backup and then replaces the target. Each rename is atomic. Unchanged
-// files are skipped.
+// files are skipped. A changed or missing input invalidates a prepared edit.
+// Callers must serialize concurrent writers through the commit.
 func (p *PreparedEdit) Commit() error {
 	if p.isUnchanged {
 		return nil
 	}
-	if err := refuseEditTarget(p.Path); err != nil {
+	current, mode, err := readEditTarget(p.Path)
+	if err != nil {
 		return err
+	}
+	if mode != p.mode || !bytes.Equal(current, p.original) {
+		return fmt.Errorf(staleEditErrorFormat, p.Path)
 	}
 	if err := writeFileAtomic(p.Path+BackupSuffix, p.original, p.mode); err != nil {
 		return fmt.Errorf(backupErrorFormat, p.Path+BackupSuffix, err)
@@ -194,7 +202,7 @@ type editLocation struct {
 
 func (l *Loader) resolveEdit(ctx context.Context, location editLocation) (string, []string, error) {
 	path, keyPath, followed := location.path, location.keyPath, location.followed
-	if followed > l.opts.MaxRefDepth {
+	if followed > rootDepth && followed > l.opts.MaxRefDepth {
 		return emptyPath, nil, fmt.Errorf(editDepthErrorFormat, l.opts.MaxRefDepth, path)
 	}
 	doc, err := l.decodeFile(ctx, l.logger(ctx), path)
@@ -205,49 +213,61 @@ func (l *Loader) resolveEdit(ctx context.Context, location editLocation) (string
 	if !ok {
 		return path, keyPath, nil
 	}
-	for depth, key := range keyPath {
-		_, value, isFound := LookupFold(node, key)
-		if !isFound {
+	for depth := rootDepth; ; depth++ {
+		targets, isRef, err := l.readRefTargets(node)
+		if err != nil {
+			return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
+		}
+		rest := keyPath[depth:]
+		if isRef && !isLocalOverride(node, rest) {
+			if len(node) > referenceKeyCount && len(rest) == noEntries {
+				return emptyPath, nil, l.editConflict(location, depth, ErrRefEdit)
+			}
+			if len(targets) > singleTargetCount {
+				return emptyPath, nil, l.editConflict(location, depth, ErrMultiRefEdit)
+			}
+			return l.resolveEdit(ctx, editLocation{
+				path:     resolveReferencePath(targets[firstIndex], path),
+				keyPath:  rest,
+				followed: followed + referenceDepthStep,
+			})
+		}
+		if len(rest) == noEntries {
 			return path, keyPath, nil
 		}
-		child, ok := value.(map[string]any)
+		_, value, _ := LookupFold(node, rest[firstIndex])
+		node, ok = value.(map[string]any)
 		if !ok {
 			return path, keyPath, nil
 		}
-		targets, isRef, err := l.readRefTargets(child)
-		if err != nil {
-			return emptyPath, nil, &KeyError{File: path,
-				Key: strings.Join(keyPath[:depth+keyDepthStep], DefaultKeyDelim), Err: err}
-		}
-		if !isRef {
-			node = child
-			continue
-		}
-		rest := keyPath[depth+keyDepthStep:]
-		if len(child) > referenceKeyCount {
-			// The keys beside the reference are the nearer layer, so one of
-			// them holding what comes next settles it here.
-			if len(rest) == noEntries {
-				return emptyPath, nil, &KeyError{File: path,
-					Key: strings.Join(keyPath[:depth+keyDepthStep], DefaultKeyDelim),
-					Err: fmt.Errorf(composedEditErrorFormat,
-						ErrRefEdit, keyPath[len(keyPath)-keyDepthStep], l.opts.RefKey, l.opts.RefKey)}
-			}
-			if _, isSibling := FoldKey(child, rest[firstIndex]); isSibling {
-				return path, keyPath, nil
-			}
-		}
-		if len(targets) > singleTargetCount {
-			// The value is merged from every file the reference names, so no
-			// one of them can be handed the write.
-			return emptyPath, nil, &KeyError{File: path,
-				Key: strings.Join(keyPath[:depth+keyDepthStep], DefaultKeyDelim),
-				Err: fmt.Errorf(mergedEditErrorFormat,
-					ErrMultiRefEdit, keyPath[len(keyPath)-keyDepthStep], l.opts.RefKey, l.opts.RefKey)}
-		}
-		return l.resolveEdit(ctx, editLocation{path: resolveReferencePath(targets[firstIndex], path), keyPath: rest, followed: followed + singleTargetCount})
 	}
-	return path, keyPath, nil
+}
+
+func isLocalOverride(node map[string]any, rest []string) bool {
+	if len(node) == referenceKeyCount || len(rest) == noEntries {
+		return lookupMiss
+	}
+	_, isLocal := FoldKey(node, rest[firstIndex])
+	return isLocal
+}
+
+func editKeyPath(keys []string) string {
+	return formatObjectPath(strings.Join(keys, DefaultKeyDelim))
+}
+
+func (l *Loader) editConflict(location editLocation, depth int, cause error) error {
+	keys := location.keyPath
+	if len(keys) == noEntries {
+		return &KeyError{File: location.path, Key: documentLabel, Err: cause}
+	}
+	key := keys[len(keys)-keyDepthStep]
+	at := editKeyPath(keys[:depth])
+	if cause == ErrMultiRefEdit {
+		return &KeyError{File: location.path, Key: at,
+			Err: fmt.Errorf(mergedEditErrorFormat, cause, key, l.opts.RefKey, l.opts.RefKey)}
+	}
+	return &KeyError{File: location.path, Key: at,
+		Err: fmt.Errorf(composedEditErrorFormat, cause, key, l.opts.RefKey, l.opts.RefKey)}
 }
 
 // StringMapAt reads a string-valued object at keyPath. A missing key returns nil.
@@ -271,8 +291,8 @@ func (l *Loader) StringMapAt(ctx context.Context, path string, keyPath []string)
 		node = child
 	}
 	out := make(map[string]string, len(node))
-	for key, value := range node {
-		text, ok := value.(string)
+	for _, key := range SortedKeys(node) {
+		text, ok := node[key].(string)
 		if !ok {
 			return nil, fmt.Errorf(stringPathErrorFormat, path,
 				strings.Join(keyPath, DefaultKeyDelim), key)
@@ -347,6 +367,9 @@ type byteSpan struct {
 }
 
 func replaceValueJSON(content []byte, keyPath []string, value any) ([]byte, error) {
+	if !json.Valid(content) {
+		return nil, errors.New(invalidJSONErrorMessage)
+	}
 	indent := detectJSONIndent(content)
 	rendered, err := renderJSON(value, strings.Repeat(indent, len(keyPath)), indent)
 	if err != nil {
@@ -463,7 +486,7 @@ func skipJSONValue(dec *json.Decoder) error {
 // detectJSONIndent reads the file's indent unit from its first indented line;
 // two spaces when the file gives no hint.
 func detectJSONIndent(content []byte) string {
-	for _, line := range bytes.Split(content, []byte(lineSeparator)) {
+	for line := range bytes.SplitSeq(content, []byte(lineSeparator)) {
 		trimmed := bytes.TrimLeft(line, indentWhitespace)
 		if len(trimmed) == noEntries || len(trimmed) == len(line) {
 			continue
@@ -475,8 +498,16 @@ func detectJSONIndent(content []byte) string {
 
 func replaceValueYAML(content []byte, keyPath []string, value any) ([]byte, error) {
 	var doc yaml.Node
-	if err := yaml.Unmarshal(content, &doc); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
+	}
+	nextErr := decoder.Decode(new(yaml.Node))
+	if nextErr == nil {
+		return nil, errors.New(multipleYAMLErrorMessage)
+	}
+	if !errors.Is(nextErr, io.EOF) {
+		return nil, nextErr
 	}
 	if len(doc.Content) == noEntries || doc.Content[firstIndex].Kind != yaml.MappingNode {
 		return nil, errors.New(yamlRootErrorMessage)
@@ -497,6 +528,11 @@ func replaceValueYAML(content []byte, keyPath []string, value any) ([]byte, erro
 			break
 		}
 		if depth == len(keyPath)-keyDepthStep {
+			previous := node.Content[index]
+			rendered.Anchor = previous.Anchor
+			rendered.HeadComment = previous.HeadComment
+			rendered.LineComment = previous.LineComment
+			rendered.FootComment = previous.FootComment
 			node.Content[index] = &rendered
 			break
 		}
@@ -505,7 +541,15 @@ func replaceValueYAML(content []byte, keyPath []string, value any) ([]byte, erro
 			return nil, fmt.Errorf(yamlMappingErrorFormat, key)
 		}
 	}
-	return renderYAML(&doc)
+	out, err := renderYAML(&doc)
+	if err != nil {
+		return nil, err
+	}
+	// Replacing a subtree can orphan aliases outside it.
+	if err := yaml.Unmarshal(out, new(yaml.Node)); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func findYAMLValueIndex(node *yaml.Node, key string) int {

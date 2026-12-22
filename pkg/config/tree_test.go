@@ -259,3 +259,10 @@ func TestMergeOverrides(t *testing.T) {
 		t.Errorf("nil base: %#v", got)
 	}
 }
+
+func TestClonePreservesExplicitEmptyStrings(t *testing.T) {
+	tree := &Tree{Root: map[string]any{"items": []string{}}}
+	if tree.Clone().Root["items"].([]string) == nil {
+		t.Fatal("explicit empty list became nil")
+	}
+}

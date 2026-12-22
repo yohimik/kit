@@ -132,7 +132,7 @@ func (o Options) withDefaults() Options {
 // Only parsers from this private table guarantee a fresh tree per call.
 var builtinFormats = DefaultFormats()
 
-// Loader reads configurations using a fixed set of options.
+// Loader reads configurations using a fixed set of options. Its zero value uses the defaults.
 type Loader struct {
 	opts Options
 }
@@ -154,7 +154,7 @@ func (l *Loader) Options() Options {
 // loader returns l, or a default one when l is nil, so that every entry point
 // takes a nil Loader as "the defaults" rather than panicking on it.
 func (l *Loader) loader() *Loader {
-	if l == nil {
+	if l == nil || l.opts.ReadFile == nil {
 		return defaultLoader
 	}
 	return l

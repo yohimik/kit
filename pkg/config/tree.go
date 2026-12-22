@@ -115,7 +115,7 @@ func cloneValue(v any) any {
 		}
 		return out
 	case []string:
-		return append([]string(nil), t...)
+		return slices.Clone(t)
 	default:
 		return v
 	}

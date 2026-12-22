@@ -64,18 +64,21 @@ func foldRune(r rune) rune {
 	return smallest
 }
 
-// LookupFold returns the original spelling and value. Exact matches take precedence.
+// LookupFold returns the original spelling and value. An exact match wins,
+// followed by the lexicographically first matching spelling.
 func LookupFold[T any](m map[string]T, name string) (string, T, bool) {
 	if value, ok := m[name]; ok {
 		return name, value, lookupHit
 	}
+	var match string
+	var result T
+	var isFound bool
 	for key, value := range m {
-		if strings.EqualFold(key, name) {
-			return key, value, lookupHit
+		if (!isFound || key < match) && strings.EqualFold(key, name) {
+			match, result, isFound = key, value, lookupHit
 		}
 	}
-	var zero T
-	return emptyKey, zero, lookupMiss
+	return match, result, isFound
 }
 
 // FoldKey finds the original spelling of a case-insensitive key.

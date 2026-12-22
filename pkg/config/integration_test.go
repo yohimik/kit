@@ -222,3 +222,105 @@ func TestEndToEndABackupThatCannotBeWritten(t *testing.T) {
 		t.Errorf("the config changed:\n%s", got)
 	}
 }
+
+func TestEndToEndZeroLoader(t *testing.T) {
+	var loader Loader
+	if opts := loader.Options(); opts.ReadFile == nil || opts.KeyDelim != DefaultKeyDelim {
+		t.Fatal("zero loader did not initialize the reader and key delimiter")
+	}
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: `{"server.port":80}`})
+	tree, err := loader.ReadTree(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := tree.Settings(&loader, Overrides{"server.host": "localhost"})["server"].(map[string]any)
+	if server["port"] != float64(80) || server["host"] != "localhost" {
+		t.Fatalf("unexpected settings %v", server)
+	}
+}
+
+func TestEndToEndInvalidParser(t *testing.T) {
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.cfg", body: "{}"})
+	loader := NewLoader(Options{Formats: map[string]Unmarshal{".cfg": nil}})
+	if _, err := loader.ReadTree(t.Context(), path); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Fatalf("nil parser returned %v", err)
+	}
+}
+
+func TestEndToEndNestedOverrideIsolation(t *testing.T) {
+	tree := &Tree{}
+	parent := map[string]any{"tls": map[string]any{"enabled": false}}
+	overrides := Overrides{"server": parent, "server.tls.enabled": true}
+	got := tree.Settings(nil, overrides)["server"].(map[string]any)
+	if got["tls"].(map[string]any)["enabled"] != true || parent["tls"].(map[string]any)["enabled"] != false {
+		t.Fatalf("overrides changed input: %v, output: %v", parent, got)
+	}
+	var empty map[string]any
+	if tree.Settings(nil, Overrides{"server": empty, "server.port": 80})["server"].(map[string]any)["port"] != 80 {
+		t.Fatal("missing port under nil parent")
+	}
+}
+
+func TestEndToEndRejectIntegerOverflow(t *testing.T) {
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: `{"ports":[80,1e30]}`})
+	tree, err := readTree(t, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := []int{443}
+	err = DecodeObject(tree.Settings(nil, nil), "", Fields{"ports": Ints(&ports)})
+	if err == nil || !strings.Contains(err.Error(), "ports[1]") || !reflect.DeepEqual(ports, []int{443}) {
+		t.Fatalf("overflow returned ports %v, error %v", ports, err)
+	}
+}
+
+func TestEndToEndEditOwnership(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, fileFixture{dir: dir, name: "defaults.json", body: `{"size":4}`})
+	inner := writeFile(t, fileFixture{dir: dir, name: "inner.json", body: `{"count":1}`})
+	outer := writeFile(t, fileFixture{dir: dir, name: "outer.json", body: `{"$ref":"defaults.json","workers":{"$ref":"inner.json"}}`})
+	root := writeFile(t, fileFixture{dir: dir, name: "root.json", body: `{"$ref":"outer.json"}`})
+	for _, path := range []string{root, outer} {
+		file, keys, err := resolveEdit(t, path, []string{"workers", "count"})
+		if err != nil || file != inner || !reflect.DeepEqual(keys, []string{"count"}) {
+			t.Fatalf("resolved %s to %s %v, error %v", path, file, keys, err)
+		}
+	}
+	file, keys, err := resolveEdit(t, root, []string{"size"})
+	if err != nil || filepath.Base(file) != "defaults.json" || !reflect.DeepEqual(keys, []string{"size"}) {
+		t.Fatalf("root reference resolved to %s %v, error %v", file, keys, err)
+	}
+	if _, _, err := resolveEdit(t, outer, nil); !errors.Is(err, ErrRefEdit) {
+		t.Fatalf("composed document returned %v", err)
+	}
+}
+
+func TestEndToEndStaleEdit(t *testing.T) {
+	for _, action := range []string{"replace", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: `{"count":1}`})
+			p, err := PrepareEdits(t.Context(), path, []Edit{{KeyPath: []string{"count"}, Value: 2}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const updated = `{"count":3}`
+			if action == "delete" {
+				err = os.Remove(path)
+			} else {
+				err = os.WriteFile(path, []byte(updated), privateFixtureMode)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Commit(); err == nil {
+				t.Fatal("stale edit committed")
+			}
+			if _, err := os.Stat(path + BackupSuffix); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("stale commit changed backup: %v", err)
+			}
+			if action == "replace" && readBack(t, path) != updated {
+				t.Fatal("new contents lost")
+			}
+		})
+	}
+}

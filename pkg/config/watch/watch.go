@@ -5,6 +5,7 @@ package watch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"time"
@@ -16,14 +17,16 @@ import (
 
 const (
 	// DefaultDebounce coalesces events from a single save.
-	DefaultDebounce           = 100 * time.Millisecond
-	unsetDuration             = 0
-	noFiles                   = 0
-	firstFileIndex            = 0
-	emptyPath                 = ""
-	pathFieldKey              = "path"
-	filesFieldKey             = "files"
-	missingLoaderErrorMessage = "watch: Options.Load is required"
+	DefaultDebounce            = 100 * time.Millisecond
+	unsetDuration              = 0
+	noFiles                    = 0
+	firstFileIndex             = 0
+	emptyPath                  = ""
+	pathFieldKey               = "path"
+	filesFieldKey              = "files"
+	watchDirectoryErrorFormat  = "watch: cannot monitor directory %q: %w"
+	removeDirectoryErrorFormat = "watch: cannot stop monitoring directory %q: %w"
+	missingLoaderErrorMessage  = "watch: Options.Load is required"
 )
 
 // Options configures a Watcher. Callbacks run serially and must not call Close.
@@ -58,8 +61,8 @@ type Watcher[T any] struct {
 	watchedDirs  map[string]struct{}
 }
 
-// Start loads synchronously. Subsequent reloads run until ctx is canceled or Close is
-// called.
+// Start loads synchronously and returns an error if any required directory
+// cannot be watched. Reloads run until ctx is canceled or Close is called.
 func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
 	if opts.Load == nil {
 		return nil, errors.New(missingLoaderErrorMessage)
@@ -97,7 +100,10 @@ func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
 		cancel:      cancel,
 		watchedDirs: make(map[string]struct{}),
 	}
-	w.retarget(value, files)
+	if err := w.retarget(value, files); err != nil {
+		cancel()
+		return nil, errors.Join(err, fs.Close())
+	}
 	if log.Enabled(config.LevelInfo) {
 		log.Log(config.LevelInfo, config.EventWatchStarted,
 			config.Str(pathFieldKey, first(files)), config.Num(filesFieldKey, len(files)))
@@ -166,12 +172,7 @@ func (w *Watcher[T]) run(ctx context.Context) {
 			if !ok {
 				return
 			}
-			if w.log.Enabled(config.LevelError) {
-				w.log.Log(config.LevelError, config.EventWatchFailed, config.Err(err))
-			}
-			if w.opts.OnError != nil {
-				w.opts.OnError(err)
-			}
+			w.reportWatchError(err)
 		case <-timer.C:
 			w.reload(ctx)
 		}
@@ -186,6 +187,9 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	if err == nil {
+		err = w.retarget(value, files)
+	}
 	if err != nil {
 		if w.log.Enabled(config.LevelWarn) {
 			w.log.Log(config.LevelWarn, config.EventWatchReloadFailed,
@@ -196,7 +200,6 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 		}
 		return
 	}
-	w.retarget(value, files)
 	if w.log.Enabled(config.LevelInfo) {
 		w.log.Log(config.LevelInfo, config.EventWatchReloaded,
 			config.Str(pathFieldKey, first(files)), config.Num(filesFieldKey, len(files)))
@@ -206,45 +209,63 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 	}
 }
 
-func (w *Watcher[T]) retarget(value T, files []string) {
+func (w *Watcher[T]) retarget(value T, files []string) error {
 	dirs := make(map[string]struct{}, len(files))
-	w.trackedFiles = make(map[string]struct{}, len(files))
+	tracked := make(map[string]struct{}, len(files))
 	for _, path := range files {
 		abs := clean(path)
-		w.trackedFiles[abs] = struct{}{}
+		tracked[abs] = struct{}{}
 		dirs[filepath.Dir(abs)] = struct{}{}
 	}
+
+	// Keep the previous snapshot and its watches until every new watch exists.
+	var added []string
+	for _, dir := range config.SortedKeys(dirs) {
+		if _, ok := w.watchedDirs[dir]; ok {
+			continue
+		}
+		if err := w.fs.Add(dir); err != nil {
+			return errors.Join(fmt.Errorf(watchDirectoryErrorFormat, dir, err), w.removeWatches(added))
+		}
+		w.watchedDirs[dir] = struct{}{}
+		added = append(added, dir)
+	}
+	w.trackedFiles = tracked
 	w.mu.Lock()
 	w.value = value
 	w.files = append([]string(nil), files...)
 	w.mu.Unlock()
 
-	for dir := range dirs {
-		if _, ok := w.watchedDirs[dir]; ok {
-			continue
-		}
-		if err := w.fs.Add(dir); err != nil {
-			w.logWatchError(dir, err)
-			continue
-		}
-		w.watchedDirs[dir] = struct{}{}
-	}
+	var retired []string
 	for dir := range w.watchedDirs {
-		if _, ok := dirs[dir]; ok {
-			continue
+		if _, ok := dirs[dir]; !ok {
+			retired = append(retired, dir)
 		}
+	}
+	if err := w.removeWatches(retired); err != nil {
+		w.reportWatchError(err)
+	}
+	return nil
+}
+
+func (w *Watcher[T]) removeWatches(dirs []string) error {
+	var failures error
+	for _, dir := range dirs {
 		if err := w.fs.Remove(dir); err != nil && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
-			w.logWatchError(dir, err)
+			failures = errors.Join(failures, fmt.Errorf(removeDirectoryErrorFormat, dir, err))
 			continue
 		}
 		delete(w.watchedDirs, dir)
 	}
+	return failures
 }
 
-func (w *Watcher[T]) logWatchError(dir string, err error) {
-	if w.log.Enabled(config.LevelWarn) {
-		w.log.Log(config.LevelWarn, config.EventWatchReloadFailed,
-			config.Str(pathFieldKey, dir), config.Err(err))
+func (w *Watcher[T]) reportWatchError(err error) {
+	if w.log.Enabled(config.LevelError) {
+		w.log.Log(config.LevelError, config.EventWatchFailed, config.Err(err))
+	}
+	if w.opts.OnError != nil {
+		w.opts.OnError(err)
 	}
 }
 

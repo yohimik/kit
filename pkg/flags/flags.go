@@ -97,6 +97,9 @@ func (s Set) parseOption(arg string, rest []string) (option, []string, error) {
 	if !ok || name == emptyText {
 		return option{}, nil, fmt.Errorf(unknownOptionErrorFormat, name)
 	}
+	if flag.Kind > List {
+		return option{}, nil, fmt.Errorf(invalidKindErrorFormat, name)
+	}
 	if !isInline && flag.Kind != Bool {
 		if len(rest) == noArguments || strings.HasPrefix(rest[currentArgumentIndex], longPrefix) {
 			return option{}, nil, fmt.Errorf(missingValueErrorFormat, name)
@@ -130,8 +133,6 @@ func (o option) apply(overrides map[string]any) error {
 	case List:
 		items, _ := overrides[key].([]string)
 		overrides[key] = appendList(items, o.value)
-	default:
-		return fmt.Errorf(invalidKindErrorFormat, o.name)
 	}
 	return nil
 }

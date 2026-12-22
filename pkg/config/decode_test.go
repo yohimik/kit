@@ -3,7 +3,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -406,5 +408,24 @@ func TestDecodeObjectNeedsAnObject(t *testing.T) {
 	err = DecodeObject("x", "flow", Fields{})
 	if err == nil || err.Error() != "flow: wants an object" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWeakIntPlatformBounds(t *testing.T) {
+	for _, value := range []any{float64(-math.MinInt), math.Inf(1), math.Inf(-1), math.NaN(),
+		math.Nextafter(float64(math.MinInt), math.Inf(-1)), strconv.FormatUint(uint64(math.MaxInt)+1, 10)} {
+		if got, err := WeakInt(value, "size"); err == nil {
+			t.Errorf("accepted %v as %d", value, got)
+		}
+	}
+	for _, value := range []any{float64(math.MinInt), int64(math.MinInt), strconv.Itoa(math.MinInt)} {
+		if got, err := WeakInt(value, "size"); err != nil || got != math.MinInt {
+			t.Errorf("minimum integer %v returned %d, %v", value, got, err)
+		}
+	}
+	if strconv.IntSize == 32 {
+		if _, err := WeakInt(int64(math.MaxInt64), "size"); err == nil {
+			t.Fatal("accepted a 64-bit integer on a 32-bit target")
+		}
 	}
 }

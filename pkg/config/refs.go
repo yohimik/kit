@@ -45,7 +45,10 @@ type Tree struct {
 func (l *Loader) ReadTree(ctx context.Context, path string) (*Tree, error) {
 	l = l.loader()
 	log := l.logger(ctx)
-	start := time.Now()
+	var start time.Time
+	if log.Enabled(LevelDebug) {
+		start = time.Now()
+	}
 	r := &refResolver{loader: l, log: log}
 	doc, err := r.readDocument(ctx, path)
 	if err != nil {
@@ -55,7 +58,7 @@ func (l *Loader) ReadTree(ctx context.Context, path string) (*Tree, error) {
 	if err != nil {
 		return nil, err
 	}
-	if log.Enabled(LevelDebug) {
+	if !start.IsZero() {
 		log.Log(LevelDebug, EventTreeLoaded, Str(pathFieldKey, path), Num(filesFieldKey, len(r.files)),
 			Str(durationFieldKey, time.Since(start).String()))
 	}
@@ -407,7 +410,7 @@ func (l *Loader) decodeFile(ctx context.Context, log Loggerx, path string) (any,
 	if !ok {
 		parse, ok = formats[fallbackExtension]
 	}
-	if !ok {
+	if !ok || parse == nil {
 		return nil, ErrUnsupportedFormat
 	}
 	if log.Enabled(LevelTrace) {

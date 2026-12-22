@@ -17,6 +17,9 @@ Go 1.25 or later.
 
 ## Use
 
+The zero value of `Loader` and a nil `*Loader` use the defaults. Use `NewLoader` to supply a reader,
+parser table or logger.
+
 ```go
 l := config.NewLoader(config.Options{})
 
@@ -114,6 +117,9 @@ A setter is a `func(val any, at string) error`, so a key whose shape is your own
 setter to write a setter with: it carries the object rules and takes your reader for each value, which is how a map of
 something the library has no shape for still gets them.
 
+Integer setters reject fractions and values outside the platform's `int` range.
+JSON numbers pass through `float64`. Quote integers that need more than 53 bits of precision.
+
 The comma shorthand lives in `Strings` and `Ints` and nowhere else, which is what keeps a comma inside a shell command
 the character the file wrote. This avoids the mistake a reflected decoder makes when the hook that lifts a scalar into
 a list fires on a Go type and cannot see the key that produced it.
@@ -131,7 +137,8 @@ settings := tree.Settings(l, config.Overrides{
 
 The value replaces whatever spelling the file used rather than sitting beside it. A file writing `logLevel` and an
 override writing `loglevel` would otherwise be two keys the decode refuses as a collision, over a value the operator
-passed correctly. This is the generic form of a flag overlay, and it works at nested paths.
+passed correctly. This works at nested paths. When one override sets an object and another changes a key
+inside it, `Settings` copies the object before applying the nested value. Callers can reuse the original overrides.
 
 ## Environment binding
 
@@ -160,7 +167,10 @@ returns `ErrTOMLEdit` for a caller to render a paste-ready snippet with `RenderK
 
 ```go
 file, keyPath, err := l.ResolveEdit(ctx, path, []string{"areas", "libs", "path"})
-err = config.ApplyEdits(ctx, file, []config.Edit{{KeyPath: keyPath, Value: []string{"pkgs"}}})
+if err != nil {
+    return err
+}
+return config.ApplyEdits(ctx, file, []config.Edit{{KeyPath: keyPath, Value: []string{"pkgs"}}})
 ```
 
 `ResolveEdit` follows the same references the loader did, so a configuration split across files is written where each
@@ -169,6 +179,14 @@ key is written and the reference itself survives the write. The previous bytes a
 symlink, but an edit refuses a symlinked target before saving a backup; callers should edit the real file path. An edit
 reads and writes regular files only: a named pipe, a device or a directory at the path is refused by its type before it
 is opened, when the edit is prepared and again when it is committed, and a file larger than 16 MiB is refused.
+
+`ResolveEdit` follows references at the document root and inside local overrides.
+When editing one key, malformed JSON and multi-document YAML are refused. Replacing a YAML value keeps
+its anchor and comments. An edit that would leave an unresolved alias fails before writing.
+
+`PrepareEdits` lets callers preview whether a batch can be rendered. Before writing the backup, `Commit`
+checks that the file still exists with the original contents and permissions. Serialize writers across the
+whole operation. Another writer can change the file between that check and the final rename.
 
 ## Logging
 
@@ -205,13 +223,18 @@ w, err := watch.Start(ctx, watch.Options[Config]{
     Load:     load,          // returns the value and the files it came from
     OnUpdate: func(cfg Config) { current.Store(&cfg) },
 })
+if err != nil {
+    return err
+}
 defer w.Close()
 ```
 
 It watches directories, not files: a config file is usually replaced rather than written in place, and a watch on the
 file itself follows the old inode into the void. The watch set is derived from the files each load reports, so a
 configuration composed through `$ref` watches every fragment, and a reload that changes which fragments are involved
-moves the watches with it. A reload that fails keeps the last good value.
+moves the watches with it. `Start` returns an error if a required directory cannot be watched.
+If a reload fails to read the configuration or install a new watch, `OnError` receives the error and the
+previous value and watch set stay active. Callbacks run serially and must not call `Close`.
 
 ## Performance
 

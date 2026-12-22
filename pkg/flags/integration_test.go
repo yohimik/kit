@@ -46,3 +46,13 @@ func TestEndToEndSubcommandOverrides(t *testing.T) {
 		t.Fatalf("unexpected build arguments %q", build.Args())
 	}
 }
+
+func TestEndToEndInvalidKind(t *testing.T) {
+	set := flags.Set{"debug": {Kind: flags.Bool}, "limit": {Kind: flags.Kind(255)}}
+	for _, arg := range []string{"--limit", "--limit=private"} {
+		overrides, rest, err := set.Parse([]string{"--debug", arg})
+		if overrides != nil || rest != nil || err == nil || err.Error() != "flags: invalid kind for --limit" {
+			t.Fatalf("invalid kind returned %v, %v, %v", overrides, rest, err)
+		}
+	}
+}

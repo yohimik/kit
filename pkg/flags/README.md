@@ -18,6 +18,7 @@ overrides, rest, err := set.Parse(os.Args[1:])
 - A bare `--verbose` means true. Write `--verbose=false` to override a true value.
 - Scalars use the last occurrence. Lists split on commas and accumulate across occurrences. `--concurrency=` clears the list.
 - Parsing stops at the first positional argument or after `--`. The remaining arguments are returned in `rest`.
+- A supplied option with an invalid `Kind` fails before the parser reads its value.
 - An empty command line returns nil overrides. An error discards all partial results.
 
 ## Existing pflag or Cobra commands

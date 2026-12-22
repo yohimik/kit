@@ -848,3 +848,60 @@ func TestResolveTreePropagatesCancellationDuringRead(t *testing.T) {
 		t.Fatalf("resolution after cancellation: %+v, %v", found, err)
 	}
 }
+
+func TestStringMapAtReportsFirstInvalidKey(t *testing.T) {
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: `{"env":{"Z":1,"A":2}}`})
+	for range 10 {
+		_, err := (*Loader)(nil).StringMapAt(t.Context(), path, []string{"env"})
+		if err == nil || !strings.Contains(err.Error(), "env.A") {
+			t.Fatalf("first invalid key: %v", err)
+		}
+	}
+}
+
+func TestEditPreservesYAMLAnchorAndInlineComment(t *testing.T) {
+	const body = "count: &size 1 # number of workers\ncopy: *size\n"
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.yaml", body: body})
+	if err := applyEdits(t, path, Edit{KeyPath: []string{"count"}, Value: 2}); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := readTree(t, path)
+	if err != nil || tree.Root["copy"] != 2 || !strings.Contains(readBack(t, path), "# number of workers") {
+		t.Fatalf("lost YAML metadata: %s, error %v", readBack(t, path), err)
+	}
+}
+
+func TestEditRefusesMalformedOrMultipleDocuments(t *testing.T) {
+	for name, body := range map[string]string{
+		"app.json": `{"name":"old","trailing":}`,
+		"app.yaml": "name: old\n---\nname: retained\n",
+	} {
+		path := writeFile(t, fileFixture{dir: t.TempDir(), name: name, body: body})
+		err := applyEdits(t, path, Edit{KeyPath: []string{"name"}, Value: "new"})
+		if err == nil || readBack(t, path) != body {
+			t.Fatalf("unsafe edit of %s: %v", name, err)
+		}
+	}
+}
+
+func TestEditRefusesOrphanedYAMLAlias(t *testing.T) {
+	const body = "workers:\n  count: &size 1\ncopy: *size\n"
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.yaml", body: body})
+	err := applyEdits(t, path, Edit{KeyPath: []string{"workers"}, Value: 2})
+	if err == nil || readBack(t, path) != body {
+		t.Fatalf("orphaned alias: %v", err)
+	}
+}
+
+func TestEditWithReferencesDisabled(t *testing.T) {
+	l := NewLoader(Options{MaxRefDepth: -1})
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"size":3}`})
+	if file, _, err := l.ResolveEdit(t.Context(), path, []string{"size"}); err != nil || file != path {
+		t.Fatalf("plain key resolved to %q, error %v", file, err)
+	}
+	ref := writeFile(t, fileFixture{dir: dir, name: "ref.json", body: `{"$ref":"app.json"}`})
+	if _, _, err := l.ResolveEdit(t.Context(), ref, []string{"size"}); err == nil {
+		t.Fatal("followed a disabled reference")
+	}
+}
