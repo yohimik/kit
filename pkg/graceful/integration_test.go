@@ -187,3 +187,25 @@ func TestEndToEndCancelDuringSoftShutdown(t *testing.T) {
 		checkPending(t, s.WatchHardShutdown(), s.Interrupt())
 	})
 }
+
+func TestEndToEndCancelWithPendingSoftHandler(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		signals := make(chan os.Signal, 1)
+		s := graceful.NewSubscription(ctx, signals)
+		started, release := make(chan struct{}), make(chan struct{})
+		s.RegisterSoftHandler(func() { close(started); <-release })
+		s.RegisterHardHandler(func() { t.Error("cancellation escalated to a hard shutdown") })
+		signals <- os.Interrupt
+		<-started
+		cancel()
+		s.Close()
+		joined := make(chan struct{})
+		go func() { s.Wait(); close(joined) }()
+		synctest.Wait()
+		checkPending(t, joined, s.WatchHardShutdown())
+		close(release)
+		waitForEvent(t, joined)
+	})
+}

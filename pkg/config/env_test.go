@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -125,5 +126,13 @@ func TestEnvValuesAreWeaklyTyped(t *testing.T) {
 	want := map[string]string{"N": "7", "B": "true", "F": "1.5", "S": "text", "E": ""}
 	if !reflect.DeepEqual(want, cfg.Env) {
 		t.Errorf("env = %#v, want %#v", cfg.Env, want)
+	}
+}
+
+func TestValidateEnvProcessValues(t *testing.T) {
+	for _, env := range []map[string]string{{"A\x00B": "secret"}, {"TOKEN": "secret\x00suffix"}, {"KIT_LOG": "secret"}} {
+		if err := ValidateEnv("service", env, "KIT_"); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("expected a safe validation error, got %v", err)
+		}
 	}
 }

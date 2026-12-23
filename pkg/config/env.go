@@ -9,6 +9,8 @@ import (
 
 const (
 	envAssignmentSeparator    = "="
+	envNULByte                = '\x00'
+	invalidEnvNULFormat       = "%s: variable %q contains a NUL byte in its name or value"
 	emptyEnvKeyErrorFormat    = "%s contains an empty key"
 	invalidEnvKeyErrorFormat  = "%s: key %q must not contain '='"
 	reservedEnvKeyErrorFormat = "%s: key %q uses the reserved %s prefix"
@@ -38,7 +40,7 @@ func MergeEnv(base, over map[string]string) map[string]string {
 	return merged
 }
 
-// ValidateEnv rejects empty keys, equals signs, reserved prefixes and case-insensitive
+// ValidateEnv rejects empty keys, equals signs in keys, NUL bytes, reserved prefixes and case-insensitive
 // collisions.
 func ValidateEnv(label string, env map[string]string, reserved ...string) error {
 	keys := SortedKeys(env)
@@ -50,13 +52,15 @@ func ValidateEnv(label string, env map[string]string, reserved ...string) error 
 		case strings.Contains(key, envAssignmentSeparator):
 			return fmt.Errorf(invalidEnvKeyErrorFormat, label, key)
 		}
-		upper := strings.ToUpper(key)
+		if strings.IndexByte(key, envNULByte) >= firstIndex || strings.IndexByte(env[key], envNULByte) >= firstIndex {
+			return fmt.Errorf(invalidEnvNULFormat, label, key)
+		}
+		lower := Fold(key)
 		for _, prefix := range reserved {
-			if strings.HasPrefix(upper, strings.ToUpper(prefix)) {
+			if strings.HasPrefix(lower, Fold(prefix)) {
 				return fmt.Errorf(reservedEnvKeyErrorFormat, label, key, prefix)
 			}
 		}
-		lower := Fold(key)
 		if prev, isDuplicate := seen[lower]; isDuplicate {
 			return &FoldCollisionError{At: label, First: prev, Second: key}
 		}

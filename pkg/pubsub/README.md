@@ -100,6 +100,8 @@ return updated, err
 ```
 
 `Replace` preserves registration order. A nil replacement returns false and leaves the handler in place.
+Reapplying the same saved `HandlerFunc` returns true without allocating another snapshot. A different function
+publishes a new snapshot so that in-flight triggers can finish with the previous one.
 Both `Replace` and `Unsubscribe` return false after removal or on a zero subscription. Registering nil returns a zero subscription.
 
 ## Concurrency and tests

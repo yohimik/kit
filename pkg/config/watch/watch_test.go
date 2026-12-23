@@ -601,7 +601,7 @@ func TestEndToEndFilelessWatcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	var source Watcherx[map[string]any] = w
-	if w.fs != nil || source.Value()["name"] != "from-flag" || len(source.Files()) != 0 {
+	if w.fs != nil || w.opts.Load != nil || source.Value()["name"] != "from-flag" || len(source.Files()) != 0 {
 		t.Fatal("fileless load created a filesystem watcher or lost the flag")
 	}
 	cancel()
@@ -686,4 +686,34 @@ func TestCanceledReloadSkipsSource(t *testing.T) {
 		return appConfig{}, nil, nil
 	}}}
 	w.reload(ctx)
+}
+
+func TestEndToEndReloadWithoutFilesReleasesWorkers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.json")
+	writeFile(t, path, "initial")
+	before := runtime.NumGoroutine()
+	seen := newUpdates()
+	w := start(t.Context(), t, Options[appConfig]{
+		Debounce: testDebounce, OnUpdate: seen.on,
+		Load: func(context.Context) (appConfig, []string, error) {
+			data, err := os.ReadFile(path)
+			if string(data) == "initial" {
+				return appConfig{Name: "initial"}, []string{path}, err
+			}
+			return appConfig{Name: "flags"}, nil, err
+		},
+	})
+	replaceFile(t, path, "fileless")
+	if got := seen.next(t); got.Name != "flags" || len(w.Files()) != 0 {
+		t.Fatalf("fileless reload: %+v, %v", got, w.Files())
+	}
+	waitForGoroutines(t, before)
+	select {
+	case <-w.Done():
+		t.Fatal("fileless watcher closed before cancellation")
+	default:
+	}
+	if err := w.Close(); err != nil || w.Value().Name != "flags" || w.opts.Load != nil || w.opts.OnUpdate != nil {
+		t.Fatalf("close lost the last value: %+v, %v", w.Value(), err)
+	}
 }

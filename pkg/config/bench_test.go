@@ -415,3 +415,18 @@ func BenchmarkReadSettings(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkUnmatchedEnvironment(b *testing.B) {
+	env := make([]string, benchmarkEnvKeyCount)
+	for i := range env {
+		env[i] = "APP_UNUSED_" + strconv.Itoa(i) + "=value"
+	}
+	binding := EnvBinding{Prefix: "APP_", Keys: []string{"name"}, Environ: env}
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		if overrides, err := binding.Overrides(ctx); overrides != nil || err != nil {
+			b.Fatalf("unexpected overrides %v, %v", overrides, err)
+		}
+	}
+}

@@ -62,11 +62,24 @@ The [allocation tests](../alloc_test.go) also cover passing variable keys direct
 
 ## Register and change handlers
 
-Replacing the first of eight handlers and immediately triggering the event took a median 34.17 ns/op,
-96 bytes/op and one allocation with Dynamic. The mutex baseline took 27.69 ns/op, 64 bytes/op and one allocation.
-Dynamic resolves a subscription handle. The baseline addresses the first slot directly.
+`BenchmarkReplaceAndTrigger` updates the first of eight handlers, then triggers the event. The changed
+case alternates between two functions. The unchanged case resubmits the same function. Dynamic resolves
+a subscription handle. The mutex baseline addresses the first slot directly and clones on each update.
 
-The package benchmarks below use single 1 s runs on the same host. Individual event rows include creation,
+The table reports medians of six alternating 250 ms runs with Go 1.27.5 on macOS arm64, Apple M5.
+Both revisions used the [same fixture](compare_test.go) at `20461c3`. The previous implementation was
+`2eff169`. The updated [Dynamic](../dynamic.go) and [handler helpers](../handler.go) are `7f8253a` and `1652675`.
+
+| Replacement | Implementation | ns/op | Bytes/op | Allocations/op |
+| --- | --- | ---: | ---: | ---: |
+| Changed | Dynamic before | 35.805 | 96 | 1 |
+| Changed | Dynamic now | 35.86 | 96 | 1 |
+| Changed | Mutex | 24.965 | 64 | 1 |
+| Unchanged | Dynamic before | 30.045 | 96 | 1 |
+| Unchanged | Dynamic now | 13.765 | 0 | 0 |
+| Unchanged | Mutex | 22.605 | 64 | 1 |
+
+The package benchmarks below use single 1 s runs in the Linux Docker environment above. Individual event rows include creation,
 registration and one trigger. Pool registration rows create a pool and register 64 handlers on one key.
 The update row adds and removes a handler on a key with eight existing handlers.
 The object dispatch fixture calls a receiver that increments a counter and returns a saved context.
@@ -93,7 +106,7 @@ Pool writers keep a lookup for object removal. Function registrations need no en
 At `b67abc8`, registering 64 functions on one DynamicPool key used 6,096 bytes and 74 allocations.
 The extra map fields on the shards increase the size of the pool. Resize rows include temporary tables.
 
-The measured Git blobs were `9eb7e7b` for [handler dispatch](../handler.go), `b9ec959` for [Static](../static.go),
+The original Docker measurements used Git blobs `9eb7e7b` for [handler dispatch](../handler.go), `b9ec959` for [Static](../static.go),
 `75bed44` for [Dynamic](../dynamic.go), `2eb67bc` for [StaticPool](../pool.go), `17798a8` for
 [DynamicPool](../dynamic_pool.go) and `15ecae7` for the [event index](../event_index.go).
 The fixtures were `741d467` for [events](compare_test.go), `80c0a6f` for [pools](pool_test.go)

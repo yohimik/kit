@@ -47,12 +47,10 @@ const (
 	jsonObjectErrorFormat     = "key %q is not an object"
 	topLevelKeyDepth          = 1
 	missingKeyErrorFormat     = "key %s not found"
+	ambiguousEditErrorFormat  = "cannot edit key %q: %w"
 	missingByteOffset         = -1
 	jsonClosingBraceBytes     = 1
 	jsonValuePrefixChars      = ": \t\n\r"
-	jsonArrayOpen             = '['
-	jsonObjectClose           = '}'
-	jsonArrayClose            = ']'
 	indentWhitespace          = " \t"
 	defaultJSONIndent         = "  "
 	yamlRootErrorMessage      = "top level is not a mapping"
@@ -134,6 +132,9 @@ func PrepareEdits(ctx context.Context, path string, edits []Edit) (*PreparedEdit
 	}
 	if err := contextError(ctx); err != nil {
 		return nil, err
+	}
+	if len(out) > maxEditBytes {
+		return nil, fmt.Errorf(editSizeErrorFormat, path, maxEditBytes)
 	}
 	isChanged := !bytes.Equal(out, content)
 	if log.Enabled(LevelDebug) {
@@ -219,7 +220,15 @@ func (l *Loader) resolveEdit(ctx context.Context, location editLocation) (string
 			return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
 		}
 		rest := keyPath[depth:]
-		if isRef && !isLocalOverride(node, rest) {
+		var value any
+		var isLocal bool
+		if len(rest) != noEntries {
+			value, isLocal, err = lookupEditKey(node, rest[firstIndex])
+			if err != nil {
+				return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
+			}
+		}
+		if isRef && (len(node) == referenceKeyCount || !isLocal) {
 			if len(node) > referenceKeyCount && len(rest) == noEntries {
 				return emptyPath, nil, l.editConflict(location, depth, ErrRefEdit)
 			}
@@ -235,7 +244,6 @@ func (l *Loader) resolveEdit(ctx context.Context, location editLocation) (string
 		if len(rest) == noEntries {
 			return path, keyPath, nil
 		}
-		_, value, _ := LookupFold(node, rest[firstIndex])
 		node, ok = value.(map[string]any)
 		if !ok {
 			return path, keyPath, nil
@@ -243,12 +251,21 @@ func (l *Loader) resolveEdit(ctx context.Context, location editLocation) (string
 	}
 }
 
-func isLocalOverride(node map[string]any, rest []string) bool {
-	if len(node) == referenceKeyCount || len(rest) == noEntries {
-		return lookupMiss
+// A case-insensitive edit must have exactly one owner before following a
+// reference. Otherwise lookup and the writer could select different files.
+func lookupEditKey(node map[string]any, key string) (any, bool, error) {
+	var value any
+	var isFound bool
+	for name, child := range node {
+		if !strings.EqualFold(name, key) {
+			continue
+		}
+		if isFound {
+			return nil, lookupMiss, fmt.Errorf(ambiguousEditErrorFormat, key, ErrFoldCollision)
+		}
+		value, isFound = child, lookupHit
 	}
-	_, isLocal := FoldKey(node, rest[firstIndex])
-	return isLocal
+	return value, isFound, nil
 }
 
 func editKeyPath(keys []string) string {
@@ -441,6 +458,21 @@ func findJSONSpan(content []byte, keyPath []string) (byteSpan, error) {
 		return byteSpan{}, err
 	}
 	end := decoder.InputOffset()
+	// The decoder is just past the selected value. Check the remainder
+	// of each enclosing object for a second match before splicing bytes.
+	for depth := len(keyPath); depth > rootDepth; depth-- {
+		key := keyPath[depth-keyDepthStep]
+		isDuplicate, err := seekJSONKey(decoder, key)
+		if err != nil {
+			return byteSpan{}, err
+		}
+		if isDuplicate {
+			return byteSpan{}, fmt.Errorf(ambiguousEditErrorFormat, key, ErrFoldCollision)
+		}
+		if _, err := decoder.Token(); err != nil {
+			return byteSpan{}, err
+		}
+	}
 	value := bytes.TrimLeft(content[afterKey:end], jsonValuePrefixChars)
 	return byteSpan{start: end - int64(len(value)), end: end}, nil
 }
@@ -462,25 +494,14 @@ func seekJSONKey(decoder *json.Decoder, key string) (bool, error) {
 	return lookupMiss, nil
 }
 
+// Let the decoder scan a complete value without materializing its subtree
+// or allocating a token for each nested scalar.
+type discardedValue struct{}
+
+func (*discardedValue) UnmarshalJSON([]byte) error { return nil }
+
 func skipJSONValue(dec *json.Decoder) error {
-	depth := rootDepth
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		if d, ok := tok.(json.Delim); ok {
-			switch d {
-			case jsonObjectOpen, jsonArrayOpen:
-				depth++
-			case jsonObjectClose, jsonArrayClose:
-				depth--
-			}
-		}
-		if depth == rootDepth {
-			return nil
-		}
-	}
+	return dec.Decode(&discardedValue{})
 }
 
 // detectJSONIndent reads the file's indent unit from its first indented line;
@@ -518,7 +539,10 @@ func replaceValueYAML(content []byte, keyPath []string, value any) ([]byte, erro
 	}
 	node := doc.Content[firstIndex]
 	for depth, key := range keyPath {
-		index := findYAMLValueIndex(node, key)
+		index, err := findYAMLValueIndex(node, key)
+		if err != nil {
+			return nil, err
+		}
 		if index < firstIndex {
 			if len(keyPath) != topLevelKeyDepth {
 				return nil, fmt.Errorf(missingKeyErrorFormat, strings.Join(keyPath, DefaultKeyDelim))
@@ -552,13 +576,17 @@ func replaceValueYAML(content []byte, keyPath []string, value any) ([]byte, erro
 	return out, nil
 }
 
-func findYAMLValueIndex(node *yaml.Node, key string) int {
+func findYAMLValueIndex(node *yaml.Node, key string) (int, error) {
+	index := missingYAMLIndex
 	for i := firstIndex; i+yamlValueOffset < len(node.Content); i += yamlPairSize {
 		if strings.EqualFold(node.Content[i].Value, key) {
-			return i + yamlValueOffset
+			if index != missingYAMLIndex {
+				return missingYAMLIndex, fmt.Errorf(ambiguousEditErrorFormat, key, ErrFoldCollision)
+			}
+			index = i + yamlValueOffset
 		}
 	}
-	return missingYAMLIndex
+	return index, nil
 }
 
 func writeFileAtomic(path string, content []byte, mode os.FileMode) (err error) {

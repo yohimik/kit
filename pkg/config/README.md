@@ -27,7 +27,7 @@ l := config.NewLoader(config.Options{})
 
 tree, err := l.ReadTree(ctx, "app.yaml")   // parse, follow every $ref
 if err != nil {
-    // err names the file, the key path inside it, and what was wrong there.
+    return err
 }
 
 var cfg Config
@@ -68,8 +68,8 @@ path, root, err := l.Resolve(ctx, cwd, config.Resolver{
 What a found file means is the caller's to decide, because a sub-folder may carry a configuration file of its own.
 `Classify` places each file as a root, a candidate or a fallback; the ascent stops at the first root, remembers the
 first of each of the others, and lets a root displace a remembered candidate only when `Owns` says the root claims the
-folder that candidate was found in. A file that cannot be read stops the ascent too: a broken root config must fail
-where configuration is loaded, not be silently stepped over.
+folder that candidate was found in. The default probe stops at the first directory entry in priority order.
+An unreadable file or a dangling symlink stops the search even if another name or an ancestor would load successfully.
 
 The ascent parses every file it classifies. `Loader.ResolveTree` returns the chosen file's tree with its path and
 root, so a program that loads the file next reads it and its references once. The tree is nil for a file that could
@@ -197,13 +197,22 @@ ov, err := config.EnvBinding{
     Strict: true,
 }.Overrides(ctx)
 
-settings := tree.Settings(l, config.MergeOverrides(ov, flagOverrides))
+if err != nil {
+    return err
+}
+settings := tree.Settings(l, ov)
 ```
 
 The derivation runs one way, from a declared key to a variable name, and never the other. Splitting a variable name
 back into key levels is where an automatic binding has to guess whether `LOG_LEVEL` is `log.level` or `logLevel`, and
 the guess is wrong for somebody. `Strict` makes a prefixed variable that no declared key answers to an error, which
-turns a typo in a deployment manifest into a failure at startup rather than a setting that silently never applied.
+turns a typo in a deployment manifest into a failure at startup. With strict mode off and warning logs disabled,
+the loader skips unmatched variables without collecting or sorting their names.
+
+Use `ReadSettings` to apply flags after environment values, including when their key spelling or nesting differs.
+`MergeOverrides` overlays exact keys only. When preparing a process environment, call `ValidateEnv` before
+`EnvPairs`. It rejects empty names, names containing `=`, NUL bytes in names or values, reserved prefixes
+and case-insensitive name collisions. Prefixes use the same Unicode folding rules as keys.
 
 ## Editing
 
@@ -227,8 +236,10 @@ reads and writes regular files only: a named pipe, a device or a directory at th
 is opened, when the edit is prepared and again when it is committed, and a file larger than 16 MiB is refused.
 
 `ResolveEdit` follows references at the document root and inside local overrides.
-When editing one key, malformed JSON and multi-document YAML are refused. Replacing a YAML value keeps
-its anchor and comments. An edit that would leave an unresolved alias fails before writing.
+When editing one key, malformed JSON and multi-document YAML are refused. Each segment of the edit path
+must have at most one case-insensitive match. If several keys match, the writer returns `ErrFoldCollision`
+before writing a backup or changing the file. The 16 MiB limit applies to both the input and the rendered result.
+Replacing a YAML value keeps its anchor and comments. An edit that would leave an unresolved alias fails before writing.
 
 `PrepareEdits` lets callers preview whether a batch can be rendered. Before writing the backup, `Commit`
 checks that the file still exists with the original contents and permissions. Serialize writers across the
@@ -283,8 +294,9 @@ If a reload fails to read the configuration or install a new watch, `OnError` re
 previous value and watch set stay active. Callbacks run serially and must not call `Close`.
 
 Pass `watch.Watcherx[T]` to consumers of the live value. A load that starts with no files creates no filesystem
-watcher or persistent worker. Changes to the process environment alone produce no file events. A subsequent
-file reload evaluates selectors again.
+watcher or persistent worker. If a successful reload drops the last file, the watcher releases its filesystem
+resources and workers. The last value stays available and `Done` closes on cancellation or `Close`.
+Changes to the process environment alone produce no file events. A file reload evaluates selectors again.
 
 ## Performance
 

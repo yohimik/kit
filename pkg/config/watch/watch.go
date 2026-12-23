@@ -103,7 +103,6 @@ func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	w := &Watcher[T]{
-		opts:     opts,
 		log:      log,
 		debounce: debounce,
 		fs:       fs,
@@ -127,6 +126,7 @@ func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
 		context.AfterFunc(ctx, w.finish)
 		return w, nil
 	}
+	w.opts = opts
 	go w.run(ctx)
 	return w, nil
 }
@@ -160,9 +160,6 @@ func (w *Watcher[T]) Done() <-chan struct{} { return w.done }
 
 func (w *Watcher[T]) finish() {
 	w.cancel()
-	if w.fs != nil {
-		w.closeErr = w.fs.Close()
-	}
 	if w.log.Enabled(config.LevelDebug) {
 		w.log.Log(config.LevelDebug, config.EventWatchStopped, config.Str(pathFieldKey, first(w.Files())))
 	}
@@ -170,12 +167,12 @@ func (w *Watcher[T]) finish() {
 }
 
 func (w *Watcher[T]) run(ctx context.Context) {
-	defer w.finish()
+	defer w.stopWatching(ctx)
 	timer := time.NewTimer(DefaultDebounce)
 	timer.Stop()
 	defer timer.Stop()
 
-	for {
+	for len(w.trackedFiles) != noFiles {
 		select {
 		case <-ctx.Done():
 			return
@@ -200,6 +197,19 @@ func (w *Watcher[T]) run(ctx context.Context) {
 			w.reload(ctx)
 		}
 	}
+}
+
+func (w *Watcher[T]) stopWatching(ctx context.Context) {
+	w.closeErr = w.fs.Close()
+	// The value can outlive the worker. Release captures held by callbacks.
+	w.opts = Options[T]{}
+	if len(w.trackedFiles) == noFiles {
+		// A reload can drop the last file. Retire both workers and keep
+		// the same lifetime as a watcher that started without files.
+		context.AfterFunc(ctx, w.finish)
+		return
+	}
+	w.finish()
 }
 
 func (w *Watcher[T]) reload(ctx context.Context) {

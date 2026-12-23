@@ -2,6 +2,7 @@ package flags_test
 
 import (
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/spf13/pflag"
@@ -56,4 +57,23 @@ func TestEndToEndInvalidKind(t *testing.T) {
 			t.Fatalf("invalid kind returned %v, %v, %v", overrides, rest, err)
 		}
 	}
+}
+
+func TestEndToEndConcurrentParseIsolation(t *testing.T) {
+	set := flags.Set{"include": {Kind: flags.List}, "verbose": {Kind: flags.Bool}, "limit": {Kind: flags.Int}}
+	args := []string{"--include=old", "--include=", "--include=a,b", "--include", "c", "--verbose=false", "--limit", "-1", "--", "--verbose"}
+	var readers sync.WaitGroup
+	for range 32 {
+		readers.Go(func() {
+			values, rest, err := set.Parse(args)
+			items, ok := values["include"].([]string)
+			if err != nil || !ok || !slices.Equal(items, []string{"a", "b", "c"}) || values["verbose"] != false || values["limit"] != -1 || !slices.Equal(rest, []string{"--verbose"}) {
+				t.Errorf("parse returned %v, %q, %v", values, rest, err)
+				return
+			}
+			items[0] = "changed"
+			delete(values, "verbose")
+		})
+	}
+	readers.Wait()
 }

@@ -121,3 +121,22 @@ func TestSettingsDoesNotAllocatePerLeaf(t *testing.T) {
 			large, largeKeyCount, small, smallKeyCount)
 	}
 }
+
+func TestUnmatchedEnvironmentAllocations(t *testing.T) {
+	ctx := t.Context()
+	binding := EnvBinding{Prefix: "APP_", Keys: []string{"name"}, Environ: []string{}}
+	measure := func() float64 {
+		return testing.AllocsPerRun(allocationRunCount, func() {
+			if values, err := binding.Overrides(ctx); values != nil || err != nil {
+				t.Fatalf("unexpected result: %v, %v", values, err)
+			}
+		})
+	}
+	empty := measure()
+	for range benchmarkEnvKeyCount {
+		binding.Environ = append(binding.Environ, "APP_OTHER=unused")
+	}
+	if got := measure(); got > empty {
+		t.Errorf("ignored variables increased allocations from %.0f to %.0f", empty, got)
+	}
+}

@@ -88,7 +88,8 @@ func (b EnvBinding) Overrides(ctx context.Context) (Overrides, error) {
 		environ = os.Environ()
 	}
 
-	out := make(Overrides, len(b.Keys))
+	var out Overrides
+	isReportingUnmatched := b.Strict || log.Enabled(LevelWarn)
 	var unmatched []string
 	for _, pair := range environ {
 		name, value, ok := strings.Cut(pair, envAssignmentSeparator)
@@ -97,10 +98,13 @@ func (b EnvBinding) Overrides(ctx context.Context) (Overrides, error) {
 		}
 		key, isBound := keys[name]
 		if !isBound {
-			if strings.HasPrefix(name, b.Prefix) {
+			if isReportingUnmatched && strings.HasPrefix(name, b.Prefix) {
 				unmatched = append(unmatched, name)
 			}
 			continue
+		}
+		if out == nil {
+			out = make(Overrides, len(b.Keys))
 		}
 		out[key] = value
 		if log.Enabled(LevelTrace) {
@@ -114,14 +118,9 @@ func (b EnvBinding) Overrides(ctx context.Context) (Overrides, error) {
 			return nil, fmt.Errorf(unmatchedEnvErrorFormat,
 				unmatched[firstIndex], b.Prefix, strings.Join(SortedKeys(keys), diagnosticListSeparator))
 		}
-		if log.Enabled(LevelWarn) {
-			for _, name := range unmatched {
-				log.Log(LevelWarn, EventEnvUnmatched, Str(variableFieldKey, name))
-			}
+		for _, name := range unmatched {
+			log.Log(LevelWarn, EventEnvUnmatched, Str(variableFieldKey, name))
 		}
-	}
-	if len(out) == noEntries {
-		return nil, nil
 	}
 	return out, nil
 }

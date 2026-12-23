@@ -389,3 +389,18 @@ func TestResolveTreeHandsBackTheTreeItParsed(t *testing.T) {
 		}
 	})
 }
+
+func TestEndToEndResolveBrokenLocalLink(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"areas":{}}`})
+	local := filepath.Join(dir, "local")
+	writeFile(t, fileFixture{dir: local, name: "app.yaml", body: "areas: {}"})
+	link := filepath.Join(local, "app.json")
+	if err := os.Symlink("missing.json", link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	result, err := NewLoader(Options{}).ResolveTree(t.Context(), local, appResolver())
+	if err != nil || result.Path != link || result.Tree != nil {
+		t.Fatalf("broken preferred file was skipped: %+v, %v", result, err)
+	}
+}

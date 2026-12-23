@@ -44,7 +44,17 @@ func BenchmarkDynamicUpdates(b *testing.B) {
 		event.RegisterHandler(handler)
 	}
 	last := event.RegisterHandler(handler)
-	b.Run("Replace", func(b *testing.B) {
+	b.Run("ReplaceChanged", func(b *testing.B) {
+		var other pubsub.HandlerFunc = func(ctx context.Context) (context.Context, error) { return ctx, nil }
+		current, next := handler, other
+		b.ReportAllocs()
+		for b.Loop() {
+			last.Replace(next)
+			current, next = next, current
+		}
+	})
+	b.Run("ReplaceUnchanged", func(b *testing.B) {
+		last.Replace(handler)
 		b.ReportAllocs()
 		for b.Loop() {
 			last.Replace(handler)

@@ -905,3 +905,46 @@ func TestEditWithReferencesDisabled(t *testing.T) {
 		t.Fatal("followed a disabled reference")
 	}
 }
+
+func TestEndToEndAmbiguousEdit(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"duplicate.json", `{"db":{"port":1,"port":2}}`},
+		{"parent.json", `{"Db":{"port":1},"other":[1,2],"db":{"port":2}}`},
+		{"escaped.json", `{"db":{"port":1,"p\u004frt":2}}`},
+		{"parent.yaml", "Db: {port: 1}\ndb: {port: 2}\n"},
+		{"nested.yaml", "db: {port: 1, PORT: 2}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeFile(t, fileFixture{dir: t.TempDir(), name: tc.name, body: tc.body})
+			err := applyEdits(t, path, Edit{KeyPath: []string{"db", "port"}, Value: 3})
+			if !errors.Is(err, ErrFoldCollision) {
+				t.Errorf("ambiguous edit returned %v", err)
+			}
+			if content, err := os.ReadFile(path); err != nil || string(content) != tc.body {
+				t.Errorf("input changed: %q, %v", content, err)
+			}
+			if _, err := os.Stat(path + BackupSuffix); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("unexpected backup status: %v", err)
+			}
+		})
+	}
+}
+
+func TestEndToEndAmbiguousReferenceOwner(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"db":{"$ref":"local.json"},"DB":{"$ref":"other.json"}}`})
+	for _, name := range []string{"local.json", "other.json"} {
+		writeFile(t, fileFixture{dir: dir, name: name, body: `{"port":1}`})
+	}
+	if target, _, err := resolveEdit(t, path, []string{"db", "port"}); !errors.Is(err, ErrFoldCollision) {
+		t.Fatalf("ambiguous owner resolved to %q, %v", target, err)
+	}
+}
+
+func TestEndToEndOversizedEditResult(t *testing.T) {
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: "{}"})
+	_, err := PrepareEdits(t.Context(), path, []Edit{{KeyPath: []string{"text"}, Value: strings.Repeat("x", maxEditBytes)}})
+	if err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("prepared an uneditable result: %v", err)
+	}
+}

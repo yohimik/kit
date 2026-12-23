@@ -220,3 +220,28 @@ func TestEndToEndUninitializedCache(t *testing.T) {
 		t.Fatalf("zero cache returned %v", got)
 	}
 }
+
+func TestEndToEndCancelAfterExpiryBeforeRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cache, err := clock.NewCached(ctx, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cache.Close()
+		frozen := cache.Now()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		cancel()
+		// Cancellation must freeze the last sample even before its callback runs.
+		if got := cache.Now(); got != frozen {
+			t.Fatalf("refreshed after cancellation: got %v, want %v", got, frozen)
+		}
+		synctest.Wait()
+		time.Sleep(time.Hour)
+		if cache.Now() != frozen {
+			t.Fatal("canceled clock rearmed its timer")
+		}
+	})
+}

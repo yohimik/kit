@@ -392,3 +392,30 @@ func TestEndToEndDynamicPoolReadersDuringResize(t *testing.T) {
 	close(start)
 	group.Wait()
 }
+
+func TestEndToEndRemovalDuringFailedDelivery(t *testing.T) {
+	for _, key := range []any{42, "jobs", [1]int{7}} {
+		var pool pubsub.DynamicPool
+		ctx := t.Context()
+		failure := errors.New("stop")
+		result := context.WithValue(ctx, requestKey{}, "failed")
+		failing := &recorder{result: result, err: failure}
+		last := &recorder{result: ctx}
+		var first pubsub.HandlerFunc
+		first = func(ctx context.Context) (context.Context, error) {
+			if !pool.Unsubscribe(key, first) || !pool.Unsubscribe(key, failing) {
+				t.Fatalf("could not update %v during delivery", key)
+			}
+			return ctx, nil
+		}
+		pool.Subscribe(key, first)
+		pool.Subscribe(key, failing)
+		pool.Subscribe(key, last)
+		if got, err := pool.Trigger(ctx, key); got != result || err != failure || last.calls != 0 {
+			t.Fatalf("in-flight failure lost for %v: %v, %v", key, got, err)
+		}
+		if got, err := pool.Trigger(ctx, key); got != ctx || err != nil || last.calls != 1 || failing.calls != 1 {
+			t.Fatalf("stale registration for %v: %v, %v", key, got, err)
+		}
+	}
+}

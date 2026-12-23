@@ -163,13 +163,14 @@ func (r Resolver) candidates(dir string) ([]string, error) {
 	if r.Candidates != nil {
 		return r.Candidates(dir)
 	}
-	var present []string
-	for _, name := range r.Names {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			present = append(present, name)
+	// A dangling link is a local configuration error. Only a missing
+	// directory entry permits falling back to a lower-priority name.
+	for i, name := range r.Names {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			return r.Names[i : i+singleTargetCount], nil
 		}
 	}
-	return present, nil
+	return nil, nil
 }
 
 func (r Resolver) classify(root map[string]any) Class {

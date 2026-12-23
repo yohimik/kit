@@ -114,3 +114,24 @@ func TestEndToEndHandlerFunc(t *testing.T) {
 		t.Fatalf("function adapter returned (%v, %v)", result, err)
 	}
 }
+
+func TestEndToEndReplaceClosures(t *testing.T) {
+	var event pubsub.Dynamic
+	makeHandler := func(value string) pubsub.HandlerFunc {
+		return func(ctx context.Context) (context.Context, error) {
+			return context.WithValue(ctx, requestKey{}, value), nil
+		}
+	}
+	first, second := makeHandler("first"), makeHandler("second")
+	sub := event.RegisterHandler(first)
+	if !sub.Replace(first) || !sub.Replace(second) || !sub.Replace(second) {
+		t.Fatal("active registration rejected")
+	}
+	got, err := event.Trigger(t.Context())
+	if err != nil || got.Value(requestKey{}) != "second" {
+		t.Fatalf("closure was not replaced: %v, %v", got, err)
+	}
+	if !sub.Unsubscribe() || sub.Replace(second) {
+		t.Fatal("inactive registration was reused")
+	}
+}

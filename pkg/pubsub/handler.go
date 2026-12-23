@@ -42,12 +42,20 @@ func isNilHandler(handler Handlerx) bool {
 	if handler == nil {
 		return handlerAbsent
 	}
+	if fn, ok := handler.(HandlerFunc); ok {
+		return fn == nil
+	}
 	value := reflect.ValueOf(handler)
 	switch value.Kind() {
 	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice:
 		return value.IsNil()
 	}
 	return handlerPresent
+}
+
+// Comparing code pointers alone would conflate closures and bound methods.
+func isSameFunction(first, second HandlerFunc) bool {
+	return reflect.ValueOf(first) == reflect.ValueOf(second)
 }
 
 // Resolve method values once at registration. Direct functions keep the

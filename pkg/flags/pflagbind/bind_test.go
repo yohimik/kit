@@ -66,3 +66,27 @@ func BenchmarkOverrides(b *testing.B) {
 		})
 	}
 }
+
+func TestEndToEndRebindAfterRegistration(t *testing.T) {
+	fs := pflag.NewFlagSet("backend", pflag.ContinueOnError)
+	names := Bindings{"backend.port": "port", "backend.tags": "tags"}
+	old := names.Bind(fs)
+	fs.Int("port", 80, "")
+	fs.StringSlice("tags", []string{"default"}, "")
+	bound := names.Bind(fs)
+	if names.Bind(nil).Overrides() != nil || names.Overrides(nil) != nil || bound.Overrides() != nil || names.Overrides(fs) != nil {
+		t.Fatal("unparsed defaults leaked into overrides")
+	}
+	if err := fs.Parse([]string{"--port=0", "--tags="}); err != nil {
+		t.Fatal(err)
+	}
+	if old.Overrides() != nil {
+		t.Fatal("existing binding changed when flags were added")
+	}
+	for _, got := range []map[string]any{bound.Overrides(), names.Overrides(fs)} {
+		tags, ok := got["backend.tags"].([]string)
+		if !ok || len(tags) != 0 || got["backend.port"] != "0" {
+			t.Fatalf("explicit resets lost: %#v", got)
+		}
+	}
+}

@@ -101,3 +101,15 @@ func TestObjectHandlerAllocations(t *testing.T) {
 		t.Fatalf("object dispatch allocated %.2f times", got)
 	}
 }
+
+func TestUnchangedReplacementAllocations(t *testing.T) {
+	var event pubsub.Dynamic
+	sub := event.RegisterHandler(passContext)
+	if got := testing.AllocsPerRun(1000, func() {
+		if !sub.Replace(passContext) {
+			t.Fatal("active registration rejected")
+		}
+	}); got != 0 {
+		t.Errorf("reapplying a function allocated %.2f times", got)
+	}
+}

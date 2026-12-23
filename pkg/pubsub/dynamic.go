@@ -79,6 +79,9 @@ func (s Subscription) update(handler Handler) bool {
 	}
 	current := *d.current.Load()
 	if handler != nil {
+		if fn, ok := handler.(HandlerFunc); ok && isSameFunction(current[index], fn) {
+			return subscriptionUpdated
+		}
 		next := newHandlerList(len(current))
 		copy(*next, current)
 		(*next)[index] = bindHandler(handler)

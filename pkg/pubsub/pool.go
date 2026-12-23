@@ -68,10 +68,9 @@ func (b *handlerBindings) bind(handler Handlerx) HandlerFunc {
 }
 
 func (b *handlerBindings) remove(list handlerList, handler Handlerx) int {
-	// Code pointers alone conflate closures and bound methods.
 	if fn, ok := handler.(HandlerFunc); ok {
 		return slices.IndexFunc(list, func(current HandlerFunc) bool {
-			return reflect.ValueOf(current) == reflect.ValueOf(fn)
+			return isSameFunction(current, fn)
 		})
 	}
 	for index, call := range list {

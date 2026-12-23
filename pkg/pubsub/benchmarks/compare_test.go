@@ -120,23 +120,33 @@ func BenchmarkTrigger(b *testing.B) {
 }
 
 func BenchmarkReplaceAndTrigger(b *testing.B) {
-	list := make(handlers, 8)
-	for index := range list {
-		list[index] = passContext
-	}
-	for _, event := range events(list) {
-		if event.replaceFirst == nil {
-			continue
+	other := pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) { return ctx, nil })
+	for _, tc := range []struct {
+		name string
+		next pubsub.HandlerFunc
+	}{
+		{"Changed", other},
+		{"Unchanged", passContext},
+	} {
+		list := make(handlers, 8)
+		for index := range list {
+			list[index] = passContext
 		}
-		b.Run(event.name, func(b *testing.B) {
-			ctx := b.Context()
-			handler := passContext
-			b.ReportAllocs()
-			for b.Loop() {
-				event.replaceFirst(handler)
-				event.trigger(ctx)
+		for _, event := range events(list) {
+			if event.replaceFirst == nil {
+				continue
 			}
-		})
+			b.Run(tc.name+"/"+event.name, func(b *testing.B) {
+				ctx := b.Context()
+				current, next := passContext, tc.next
+				b.ReportAllocs()
+				for b.Loop() {
+					event.replaceFirst(next)
+					event.trigger(ctx)
+					current, next = next, current
+				}
+			})
+		}
 	}
 }
 
