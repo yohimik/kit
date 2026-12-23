@@ -13,7 +13,7 @@ import (
 func TestEndToEndExpiration(t *testing.T) {
 	zone := time.FixedZone("local test", -7*60*60)
 	start := time.Date(2028, time.February, 28, 23, 59, 59, 0, zone)
-	mock := clock.NewMock(start)
+	var mock clock.Mockx = clock.NewMock(start)
 	var source clock.Clockx = mock
 	deadline := source.Now().Add(time.Second)
 	isExpired := func() bool { return !source.Now().Before(deadline) }
@@ -125,5 +125,98 @@ func TestEndToEndInvalidCache(t *testing.T) {
 	cancel()
 	if cache, err := clock.NewCached(ctx, time.Hour); err != context.Canceled || cache != nil {
 		t.Fatalf("canceled constructor returned %v, %v", cache, err)
+	}
+}
+
+func TestEndToEndLazyRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache, err := clock.NewCached(t.Context(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var source clock.Cachedx = cache
+		defer source.Close()
+		time.Sleep(10*time.Second + time.Millisecond)
+		synctest.Wait()
+		want := time.Now()
+		var readers sync.WaitGroup
+		for range 64 {
+			readers.Go(func() {
+				if got := source.Now(); !got.Equal(want) {
+					t.Errorf("first read after idle returned %v, want %v", got, want)
+				}
+			})
+		}
+		readers.Wait()
+		time.Sleep(time.Second - time.Nanosecond)
+		if !source.Now().Equal(want) {
+			t.Fatal("refresh interval did not start at the last sample")
+		}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		source.Close()
+		if !source.Now().Equal(want) {
+			t.Fatal("closing an expired cache changed its sample")
+		}
+	})
+}
+
+func TestEndToEndIdleClocks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		var clocks []clock.Cachedx
+		for range 128 {
+			cache, err := clock.NewCached(ctx, time.Millisecond)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clocks = append(clocks, cache)
+		}
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		cancel()
+		for _, cache := range clocks {
+			if !cache.Now().Equal(start) {
+				t.Fatal("idle clock refreshed without a read")
+			}
+			cache.Close()
+		}
+	})
+}
+
+func TestEndToEndConcurrentStopAndRefresh(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cache, err := clock.NewCached(ctx, time.Nanosecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var readers sync.WaitGroup
+	for range 8 {
+		readers.Go(func() {
+			for range 500 {
+				if cache.Now().IsZero() {
+					t.Error("lost the published sample")
+					return
+				}
+			}
+		})
+	}
+	readers.Go(cancel)
+	cache.Close()
+	last := cache.Now()
+	readers.Wait()
+	if got := cache.Now(); got != last {
+		t.Fatalf("timestamp changed after Close from %v to %v", last, got)
+	}
+}
+
+func TestEndToEndUninitializedCache(t *testing.T) {
+	var cache clock.Cached
+	cache.Close()
+	if got := cache.Now(); !got.Equal(time.Unix(0, 0)) {
+		t.Fatalf("zero cache returned %v", got)
 	}
 }

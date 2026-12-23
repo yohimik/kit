@@ -13,11 +13,7 @@ import (
 	"github.com/yohimik/kit/pkg/pubsub"
 )
 
-type poolx interface {
-	Subscribe(any, pubsub.Handler) bool
-	Unsubscribe(any, pubsub.Handler) bool
-	Trigger(context.Context, any) (context.Context, error)
-}
+type poolx = pubsub.Poolx
 
 func testPools(t *testing.T, run func(*testing.T, poolx)) {
 	t.Helper()
@@ -45,7 +41,7 @@ func TestEndToEndHandlerResults(t *testing.T) {
 				result = context.WithValue(updated, requestKey{}, "second")
 			}
 			var calls int
-			chain := []pubsub.Handler{
+			chain := []pubsub.HandlerFunc{
 				func(got context.Context) (context.Context, error) {
 					if got != ctx {
 						t.Fatal("wrong initial context")
@@ -75,7 +71,7 @@ func TestEndToEndHandlerResults(t *testing.T) {
 				fixed.Subscribe("run", handler)
 				mutable.Subscribe("run", handler)
 			}
-			for name, trigger := range map[string]pubsub.Handler{
+			for name, trigger := range map[string]pubsub.HandlerFunc{
 				"Static":      static.Trigger,
 				"Dynamic":     dynamic.Trigger,
 				"StaticPool":  func(ctx context.Context) (context.Context, error) { return fixed.Trigger(ctx, "run") },
@@ -113,20 +109,20 @@ func TestEndToEndPoolIdentity(t *testing.T) {
 		var calls []int
 		var first, second counter
 		boundFirst, boundSecond := first.count, second.count
-		var handlers []pubsub.Handler
+		var handlers []pubsub.HandlerFunc
 		for i := range 3 {
 			handlers = append(handlers, func(ctx context.Context) (context.Context, error) {
 				calls = append(calls, i)
 				return ctx, nil
 			})
 		}
-		for _, handler := range []pubsub.Handler{handlers[0], handlers[1], handlers[2], handlers[0], boundFirst, boundSecond} {
+		for _, handler := range []pubsub.HandlerFunc{handlers[0], handlers[1], handlers[2], handlers[0], boundFirst, boundSecond} {
 			if !pool.Subscribe("run", handler) {
 				t.Fatal("handler rejected")
 			}
 		}
 		if !pool.Unsubscribe("run", handlers[1]) || pool.Unsubscribe("run", handlers[1]) ||
-			!pool.Unsubscribe("run", boundSecond) || !pool.Unsubscribe("run", handlers[0]) {
+			!pool.Unsubscribe("run", pubsub.HandlerFunc(boundSecond)) || !pool.Unsubscribe("run", handlers[0]) {
 			t.Fatal("wrong registration removed")
 		}
 		if !pool.Subscribe(1, handlers[1]) || !pool.Subscribe("1", handlers[2]) || !pool.Unsubscribe("1", handlers[2]) {
@@ -176,23 +172,23 @@ func TestEndToEndStaticPoolFreeze(t *testing.T) {
 func TestEndToEndDynamicPoolReentry(t *testing.T) {
 	var pool pubsub.DynamicPool
 	var calls []string
-	var self pubsub.Handler
+	var self pubsub.HandlerFunc
 	self = func(ctx context.Context) (context.Context, error) {
 		calls = append(calls, "first")
 		if !pool.Unsubscribe("run", self) {
 			t.Fatal("cannot remove self")
 		}
-		pool.Subscribe("run", func(ctx context.Context) (context.Context, error) {
+		pool.Subscribe("run", pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) {
 			calls = append(calls, "new")
 			return ctx, nil
-		})
+		}))
 		return pool.Trigger(ctx, "run")
 	}
 	pool.Subscribe("run", self)
-	pool.Subscribe("run", func(ctx context.Context) (context.Context, error) {
+	pool.Subscribe("run", pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) {
 		calls = append(calls, "second")
 		return ctx, nil
-	})
+	}))
 	pool.Trigger(t.Context(), "run")
 	if !slices.Equal(calls, []string{"first", "second", "new", "second"}) {
 		t.Fatalf("snapshot changed during dispatch: %v", calls)
@@ -207,7 +203,7 @@ func TestEndToEndConcurrentDynamicPool(t *testing.T) {
 	for range workers {
 		group.Go(func() {
 			var own atomic.Int64
-			handler := func(ctx context.Context) (context.Context, error) {
+			var handler pubsub.HandlerFunc = func(ctx context.Context) (context.Context, error) {
 				own.Add(1)
 				calls.Add(1)
 				return ctx, nil
@@ -266,10 +262,10 @@ func TestEndToEndStaticPoolConcurrentFreeze(t *testing.T) {
 	for range workers {
 		group.Go(func() {
 			<-start
-			if pool.Subscribe("work", func(ctx context.Context) (context.Context, error) {
+			if pool.Subscribe("work", pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) {
 				calls.Add(1)
 				return ctx, nil
-			}) {
+			})) {
 				accepted.Add(1)
 			}
 		})
@@ -294,7 +290,7 @@ func TestEndToEndPoolKeyTypes(t *testing.T) {
 		ctx := t.Context()
 		var calls []any
 		for _, key := range keys {
-			handler := func(ctx context.Context) (context.Context, error) {
+			var handler pubsub.HandlerFunc = func(ctx context.Context) (context.Context, error) {
 				calls = append(calls, key)
 				return ctx, nil
 			}
@@ -360,7 +356,7 @@ func TestEndToEndDynamicPoolReadersDuringResize(t *testing.T) {
 	ctx := t.Context()
 	stable, cancel := context.WithCancel(ctx)
 	defer cancel()
-	handler := func(context.Context) (context.Context, error) { return stable, nil }
+	var handler pubsub.HandlerFunc = func(context.Context) (context.Context, error) { return stable, nil }
 	pool.Subscribe(-1, handler)
 	pool.Subscribe("stable", handler)
 	var group sync.WaitGroup

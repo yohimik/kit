@@ -11,7 +11,8 @@ Each iteration of `BenchmarkNow` reads one `time.Time`. The library calls go thr
 The direct `time.Now` call shows the cost of reading system time without interface dispatch.
 
 - Exact clocks read system time on every call.
-- Cached clocks sample every millisecond. The comparison stores a sample behind a Go `sync.RWMutex`.
+- Both cached clocks use a millisecond interval. Kit refreshes on the first read after expiry.
+  The comparison updates a sample behind a Go `sync.RWMutex` on each tick.
 - Frozen clocks start at the Unix epoch. Updates and construction are outside the timed loop.
 
 The [correctness tests](compare_test.go) use virtual time to check the initial value, halfway point and first refresh.
@@ -21,23 +22,45 @@ See the [dependency versions](go.mod).
 
 Five 250 ms runs per implementation with Go 1.26.12 on Linux arm64 under Docker Desktop on an Apple M5.
 The range shows the lowest and highest time per operation across those runs.
-The measured Git blobs were `1fb2307` for [clock.go](../clock.go), `1d1bbc5` for [cached.go](../cached.go) and `13be700` for the [fixture](compare_test.go).
+The measured Git blobs were `a617c44` for [clock.go](../clock.go), `f261562` for [cached.go](../cached.go) and `13be700` for the [fixture](compare_test.go).
 
 | Read | Implementation | Median ns/op | Range (ns/op) | Bytes/op | Allocations/op |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Exact | Go `time.Now` | 35.33 | 34.01–36.01 | 0 | 0 |
-| Exact | Kit | 35.63 | 34.32–36.04 | 0 | 0 |
-| Exact | benbjohnson/clock 1.3.5 | 33.72 | 33.43–36.05 | 0 | 0 |
-| Exact | clockwork 0.5.0 | 35.40 | 34.10–35.86 | 0 | 0 |
-| Cached | Kit | 1.672 | 1.668–1.699 | 0 | 0 |
-| Cached | Go `sync.RWMutex` | 3.879 | 3.856–3.885 | 0 | 0 |
-| Frozen | Kit | 1.632 | 1.629–1.640 | 0 | 0 |
-| Frozen | benbjohnson/clock 1.3.5 | 4.826 | 4.823–4.836 | 0 | 0 |
-| Frozen | clockwork 0.5.0 | 3.876 | 3.869–3.927 | 0 | 0 |
+| Exact | Go `time.Now` | 38.52 | 35.92–39.05 | 0 | 0 |
+| Exact | Kit | 37.18 | 36.18–37.5 | 0 | 0 |
+| Exact | benbjohnson/clock 1.3.5 | 36.58 | 36.26–37.01 | 0 | 0 |
+| Exact | clockwork 0.5.0 | 35.8 | 35.69–36.88 | 0 | 0 |
+| Cached | Kit | 1.755 | 1.753–1.792 | 0 | 0 |
+| Cached | Go `sync.RWMutex` | 5.717 | 5.68–6.669 | 0 | 0 |
+| Frozen | Kit | 1.637 | 1.628–1.685 | 0 | 0 |
+| Frozen | benbjohnson/clock 1.3.5 | 7.192 | 7.173–7.355 | 0 | 0 |
+| Frozen | clockwork 0.5.0 | 6.728 | 6.551–6.767 | 0 | 0 |
 
 The ranges for exact reads overlap. The cached and frozen clocks have different freshness guarantees.
 
+## Cache lifecycle and reads
+
+These medians compare `b67abc8` and `f261562` with the same [package fixture](../bench_test.go) at `f6ce8fc`.
+Five alternating 250 ms runs used Go 1.27.5 on macOS arm64 on an Apple M5 with ten logical processors.
+The lifecycle case creates and closes a cache with a one-hour interval. The read cases use a one-millisecond interval.
+Parallel times divide elapsed time by total reads across workers.
+
+| Benchmark | Before ns/op | Now ns/op | Before B/op | Now B/op | Before allocs/op | Now allocs/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Now/Cached | 1.742 | 1.84 | 0 | 0 | 0 | 0 |
+| ParallelCachedNow | 0.1583 | 0.1123 | 0 | 0 | 0 | 0 |
+| CachedLifecycle | 595.6 | 203.6 | 528 | 360 | 8 | 7 |
+
+A second comparison isolated serial reads through `Clockx`. Ten 500 ms runs per version alternated the order
+across pairs. The median rose from 1.675 ns to 1.747 ns. Parallel reads improved in the package benchmark.
+
+Fresh reads allocate nothing. Each actual refresh publishes a new immutable sample.
+The read rows round the occasional sample allocation down to zero per operation.
+Idle caches leave the timer disarmed after expiry until the next read.
+
 ## Exact reads over a longer interval
+
+The following exact-read measurements predate the change to cache refresh. The system clock is unchanged.
 
 Repeat the exact-read comparison with ten 500 ms runs per implementation.
 

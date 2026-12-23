@@ -11,7 +11,7 @@ const (
 	unsupportedFormatErrorMessage = "unsupported config file format"
 	refCycleErrorMessage          = "$ref cycle"
 	refDepthErrorMessage          = "$ref nesting too deep"
-	refTargetErrorMessage         = "$ref must name another config file, or a list of them"
+	refTargetErrorMessage         = "$ref must name another config file, a list of files or an environment selector"
 	unknownKeyErrorMessage        = "unknown key"
 	foldCollisionErrorMessage     = "keys collide case-insensitively"
 	tomlEditErrorMessage          = "a TOML config cannot be rewritten in place"
@@ -42,8 +42,7 @@ var (
 	// be.
 	ErrRefDepth = errors.New(refDepthErrorMessage)
 
-	// ErrRefTarget is a reference naming anything but a file, or a list of
-	// them.
+	// ErrRefTarget identifies an invalid or unmatched reference.
 	ErrRefTarget = errors.New(refTargetErrorMessage)
 
 	// ErrUnknownKey is a key no fields table holds: the field does not exist,

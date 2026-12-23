@@ -9,10 +9,10 @@ import (
 
 func ExampleStatic() {
 	var ready pubsub.Static
-	ready.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+	ready.RegisterHandler(pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) {
 		fmt.Println("ready", ctx.Value(requestKey{}))
 		return ctx, nil
-	})
+	}))
 	ready.Trigger(context.WithValue(context.Background(), requestKey{}, "worker-1"))
 	// Output: ready worker-1
 }
@@ -20,15 +20,15 @@ func ExampleStatic() {
 func ExampleDynamic() {
 	var changed pubsub.Dynamic
 	ctx := context.Background()
-	sub := changed.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+	sub := changed.RegisterHandler(pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) {
 		fmt.Println("first")
 		return ctx, nil
-	})
+	}))
 	changed.Trigger(ctx)
-	sub.Replace(func(ctx context.Context) (context.Context, error) {
+	sub.Replace(pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) {
 		fmt.Println("second")
 		return ctx, nil
-	})
+	}))
 	changed.Trigger(ctx)
 	sub.Unsubscribe()
 	changed.Trigger(ctx)
@@ -39,7 +39,7 @@ func ExampleDynamic() {
 
 func ExampleDynamicPool() {
 	var pool pubsub.DynamicPool
-	setWorker := func(ctx context.Context) (context.Context, error) {
+	var setWorker pubsub.HandlerFunc = func(ctx context.Context) (context.Context, error) {
 		return context.WithValue(ctx, requestKey{}, "worker-1"), nil
 	}
 	pool.Subscribe("ready", setWorker)

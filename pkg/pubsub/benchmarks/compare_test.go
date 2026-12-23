@@ -10,7 +10,7 @@ import (
 	"github.com/yohimik/kit/pkg/pubsub"
 )
 
-type handlers []pubsub.Handler
+type handlers []pubsub.HandlerFunc
 
 func (list handlers) trigger(ctx context.Context) (context.Context, error) {
 	for _, handler := range list {
@@ -40,7 +40,7 @@ func (e *lockedEvent) trigger(ctx context.Context) (context.Context, error) {
 	return list.trigger(ctx)
 }
 
-func (e *lockedEvent) replaceFirst(handler pubsub.Handler) {
+func (e *lockedEvent) replaceFirst(handler pubsub.HandlerFunc) {
 	e.mu.Lock()
 	e.list = slices.Clone(e.list)
 	e.list[0] = handler
@@ -49,8 +49,8 @@ func (e *lockedEvent) replaceFirst(handler pubsub.Handler) {
 
 type workload struct {
 	name         string
-	trigger      pubsub.Handler
-	replaceFirst func(pubsub.Handler)
+	trigger      pubsub.HandlerFunc
+	replaceFirst func(pubsub.HandlerFunc)
 }
 
 func events(list handlers) []workload {
@@ -68,7 +68,7 @@ func events(list handlers) []workload {
 	return []workload{
 		{"Slice", list.trigger, nil},
 		{"Static", static.Trigger, nil},
-		{"Dynamic", dynamic.Trigger, func(handler pubsub.Handler) { first.Replace(handler) }},
+		{"Dynamic", dynamic.Trigger, func(handler pubsub.HandlerFunc) { first.Replace(handler) }},
 		{"Mutex", locked.trigger, locked.replaceFirst},
 	}
 }
@@ -76,7 +76,7 @@ func events(list handlers) []workload {
 func TestDispatch(t *testing.T) {
 	var calls []int
 	ctx := t.Context()
-	record := func(n int) pubsub.Handler {
+	record := func(n int) pubsub.HandlerFunc {
 		return func(got context.Context) (context.Context, error) {
 			if got != ctx {
 				t.Fatal("trigger passed a different context")
@@ -159,4 +159,4 @@ func BenchmarkParallelTrigger(b *testing.B) {
 	}
 }
 
-func passContext(ctx context.Context) (context.Context, error) { return ctx, nil }
+var passContext pubsub.HandlerFunc = func(ctx context.Context) (context.Context, error) { return ctx, nil }

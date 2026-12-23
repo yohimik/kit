@@ -18,7 +18,9 @@ Go 1.25 or later.
 ## Use
 
 The zero value of `Loader` and a nil `*Loader` use the defaults. Use `NewLoader` to supply a reader,
-parser table or logger.
+parser table, environment lookup or logger. Pass `TreeReaderx` to code that only reads files and `SettingsReaderx`
+to code that combines several sources. `Loaderx` includes discovery, editing and decoding. `Treex` renders or clones a tree,
+`Optionsx` supplies rendering options and `PreparedEditx` commits an edit.
 
 ```go
 l := config.NewLoader(config.Options{})
@@ -96,6 +98,31 @@ areas:
 `Tree.Files` is every file the tree was read from, in the order it was read. That is what a watch set is derived from,
 and what a program prints when someone asks where a setting came from.
 
+### Select files by environment
+
+Use an environment selector as a reference or as one entry in a list of references.
+
+```yaml
+server:
+  $ref:
+    - ./base.yaml
+    - env: DEPLOY_STAGE
+      cases:
+        production: [./shared.json, ./production.toml]
+        staging: ./staging.yaml
+        "": ./empty.yaml
+      default: ./local.yaml
+```
+
+`env` names a variable. `cases` matches its value exactly, including case. An explicitly empty value matches
+`""`. An unset variable or an unmatched value selects `default`. Without a default, either returns `ErrRefTarget`.
+Each branch must name a file or a nonempty list of files. Quote YAML case names that could parse as booleans or numbers.
+
+The loader validates the selector and opens only the selected files, in order. The variable can select only paths
+written in the document. `Tree.Files`, `ResolveEdit` and the watcher use the active branch. A merged edit remains ambiguous.
+The selector uses `os.LookupEnv` by default. Supply `Options.LookupEnv` to restrict the available variables or
+provide a stable snapshot for reads and edits. The selector and environment overrides are configured independently.
+
 ## Decoding
 
 `DecodeObject` is the object rules and nothing else: the value has to be an object, no two of its keys may fold
@@ -123,6 +150,25 @@ JSON numbers pass through `float64`. Quote integers that need more than 53 bits 
 The comma shorthand lives in `Strings` and `Ints` and nowhere else, which is what keeps a comma inside a shell command
 the character the file wrote. This avoids the mistake a reflected decoder makes when the hook that lifts a scalar into
 a list fires on a Go type and cannot see the key that produced it.
+
+## Combine files, environment and flags
+
+Use `ReadSettings` to resolve references and apply each source in order. The file supplies the base values,
+declared environment variables override them, and explicitly supplied flags win last.
+
+```go
+values, files, err := loader.ReadSettings(ctx, "app.yaml", config.Sources{
+    Environment: config.EnvBinding{Prefix: "APP_", Keys: []string{"server.port"}},
+    Flags:       flagOverrides,
+})
+```
+
+Pass the overrides returned by [flags](../flags) or its pflag adapter. Omitted flags leave earlier values in place.
+An explicit false, zero, empty string or empty list replaces the earlier value. A flag can replace an entire
+object even when the environment supplied a nested key. `Environment` accepts any `EnvBindingx` implementation.
+
+Pass an empty file path for environment and flag settings alone. The returned file list is ready for
+`watch.Options.Load`. An error discards both results.
 
 ## Overrides
 
@@ -235,6 +281,10 @@ configuration composed through `$ref` watches every fragment, and a reload that 
 moves the watches with it. `Start` returns an error if a required directory cannot be watched.
 If a reload fails to read the configuration or install a new watch, `OnError` receives the error and the
 previous value and watch set stay active. Callbacks run serially and must not call `Close`.
+
+Pass `watch.Watcherx[T]` to consumers of the live value. A load that starts with no files creates no filesystem
+watcher or persistent worker. Changes to the process environment alone produce no file events. A subsequent
+file reload evaluates selectors again.
 
 ## Performance
 

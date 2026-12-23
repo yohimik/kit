@@ -587,3 +587,103 @@ func TestEndToEndWatchErrorRecovery(t *testing.T) {
 		t.Fatalf("did not recover after backend error: %s", got)
 	}
 }
+
+func TestEndToEndFilelessWatcher(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var loader config.SettingsReaderx = config.NewLoader(config.Options{})
+	w, err := Start(ctx, Options[map[string]any]{
+		Load: func(ctx context.Context) (map[string]any, []string, error) {
+			return loader.ReadSettings(ctx, "", config.Sources{Flags: config.Overrides{"name": "from-flag"}})
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var source Watcherx[map[string]any] = w
+	if w.fs != nil || source.Value()["name"] != "from-flag" || len(source.Files()) != 0 {
+		t.Fatal("fileless load created a filesystem watcher or lost the flag")
+	}
+	cancel()
+	select {
+	case <-source.Done():
+	case <-time.After(shutdownTimeout):
+		t.Fatal("fileless watcher did not stop")
+	}
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEndToEndWatchConditionalRef(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	first := filepath.Join(dir, "a.json")
+	second := filepath.Join(dir, "b.json")
+	const body = `{"$ref":{"env":"STAGE","cases":{"a":"a.json","b":"b.json"}}}`
+	writeFile(t, path, body)
+	writeFile(t, first, `{"name":"first"}`)
+	writeFile(t, second, `{"name":"second"}`)
+	var stage atomic.Value
+	stage.Store("a")
+	loader := config.NewLoader(config.Options{LookupEnv: func(string) (string, bool) { return stage.Load().(string), true }})
+	seen := newUpdates()
+	failures := make(chan error, updateBufferSize)
+	w := start(t.Context(), t, Options[appConfig]{
+		Load: func(ctx context.Context) (appConfig, []string, error) {
+			values, files, err := loader.ReadSettings(ctx, path, config.Sources{})
+			if err != nil {
+				return appConfig{}, nil, err
+			}
+			var cfg appConfig
+			err = config.DecodeObject(values, "", appFields(&cfg))
+			return cfg, files, err
+		},
+		OnUpdate: seen.on, OnError: func(err error) { failures <- err }, Debounce: testDebounce,
+	})
+	if w.Value().Name != "first" || len(w.Files()) != 2 || w.Files()[1] != first {
+		t.Fatalf("initial selection %v", w.Files())
+	}
+	stage.Store("missing")
+	replaceFile(t, path, body)
+	select {
+	case err := <-failures:
+		if !errors.Is(err, config.ErrRefTarget) || w.Value().Name != "first" || w.Files()[1] != first {
+			t.Fatalf("bad reload changed state: %v", err)
+		}
+	case <-time.After(watchTimeout):
+		t.Fatal("no selection failure")
+	}
+	stage.Store("b")
+	replaceFile(t, path, body)
+	if seen.next(t).Name != "second" || len(w.Files()) != 2 || w.Files()[1] != second {
+		t.Fatalf("wrong dependencies %v", w.Files())
+	}
+}
+
+func TestEndToEndClosedWatchBackend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.json")
+	writeFile(t, path, `{"name":"last"}`)
+	w := start(t.Context(), t, Options[appConfig]{Load: loader(path)})
+	if err := w.fs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.Done():
+	case <-time.After(shutdownTimeout):
+		t.Fatal("listener survived a closed backend")
+	}
+	if got := w.Value().Name; got != "last" {
+		t.Fatalf("lost last value %q", got)
+	}
+}
+
+func TestCanceledReloadSkipsSource(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	w := Watcher[appConfig]{opts: Options[appConfig]{Load: func(context.Context) (appConfig, []string, error) {
+		t.Fatal("called load after cancellation")
+		return appConfig{}, nil, nil
+	}}}
+	w.reload(ctx)
+}

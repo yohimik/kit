@@ -9,16 +9,31 @@ const initialPathCapacity = 8
 
 // Settings expands delimited paths, prunes empty objects and applies overrides. Clone the
 // tree before mutating shared lists.
-func (t *Tree) Settings(l *Loader, ov Overrides) map[string]any {
-	l = l.loader()
+func (t *Tree) Settings(provider Optionsx, ov Overrides) map[string]any {
+	opts := settingsOptions(provider)
 	out := make(map[string]any, len(t.Root))
-	s := settings{delim: l.opts.KeyDelim, out: out}
+	s := settings{delim: opts.KeyDelim, out: out}
 	s.fill(t.Root, make([]string, initialLength, initialPathCapacity))
-	ov.applyTo(out, l.opts.KeyDelim)
-	if len(ov) > noEntries && l.opts.Logger != nil && l.opts.Logger.Enabled(LevelDebug) {
-		l.opts.Logger.Log(LevelDebug, EventOverridesApplied, Num(countFieldKey, len(ov)))
-	}
+	opts.applyOverrides(out, ov)
 	return out
+}
+
+func (opts Options) applyOverrides(out map[string]any, ov Overrides) {
+	ov.applyTo(out, opts.KeyDelim)
+	if len(ov) > noEntries && opts.Logger != nil && opts.Logger.Enabled(LevelDebug) {
+		opts.Logger.Log(LevelDebug, EventOverridesApplied, Num(countFieldKey, len(ov)))
+	}
+}
+
+func settingsOptions(provider Optionsx) Options {
+	if provider == nil {
+		return defaultLoader.opts
+	}
+	// Avoid building a public copy of the parser table just to read the delimiter.
+	if loader, ok := provider.(*Loader); ok {
+		return loader.loader().opts
+	}
+	return provider.Options().withDefaults()
 }
 
 // settings carries the one walk's destination and delimiter.

@@ -1,7 +1,7 @@
 # flags
 
 Parse long options into a map that can be passed directly to `config.Tree.Settings` or `config.MergeOverrides`.
-The parser uses only the Go standard library. The pflag adapter lives in a separate package so programs using the native parser do not link pflag.
+Accept `flags.Setx` to inject a parser. The parser uses only the Go standard library. The pflag adapter lives in a separate package so programs using the native parser do not link pflag.
 
 ```go
 set := flags.Set{
@@ -34,6 +34,7 @@ bindings := pflagbind.Bindings{
 settings := tree.Settings(loader, bindings.Overrides(fs))
 ```
 
+Use `pflagbind.Bindingsx` for the mapping and `pflagbind.Boundx` for a bound set.
 The adapter ignores missing and unchanged flags. It uses `Value.String()` for scalars and `SliceValue.GetSlice()` for lists, so `--concurrency 4,2` decodes through `config.Ints`. Treat returned lists as read-only because pflag can share its backing storage.
 
 For repeated reads, call `bound := bindings.Bind(fs)` once after registration, then call `bound.Overrides()` after parsing. Rebind if the command replaces or adds flags. Read the set only while it is stable.
@@ -42,7 +43,7 @@ For repeated reads, call `bound := bindings.Bind(fs)` once after registration, t
 
 Import `context`, `github.com/yohimik/kit/pkg/config` and `github.com/yohimik/kit/pkg/flags`.
 Pass arguments without the executable name. Explicit flags win over the environment, and both take precedence over the file.
-Use the same config path spelling across override layers.
+Use `config.SettingsReaderx` when the caller supplies the loader.
 
 ```go
 type Options struct {
@@ -58,19 +59,17 @@ func load(ctx context.Context, path string, args []string, dst *Options) error {
     if err != nil {
         return err
     }
-    env, err := (config.EnvBinding{
-        Prefix: "APP_",
-        Keys:   []string{"logLevel", "concurrency"},
-    }).Overrides(ctx)
-    if err != nil {
-        return err
-    }
     loader := config.NewLoader(config.Options{})
-    tree, err := loader.ReadTree(ctx, path)
+    values, _, err := loader.ReadSettings(ctx, path, config.Sources{
+        Environment: config.EnvBinding{
+            Prefix: "APP_",
+            Keys:   []string{"logLevel", "concurrency"},
+        },
+        Flags: cli,
+    })
     if err != nil {
         return err
     }
-    values := tree.Settings(loader, config.MergeOverrides(env, cli))
     return config.DecodeObject(values, "", config.Fields{
         "loglevel":    config.String(&dst.LogLevel),
         "concurrency": config.Ints(&dst.Concurrency),

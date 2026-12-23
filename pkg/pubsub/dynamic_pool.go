@@ -15,11 +15,12 @@ type DynamicPool struct {
 	strings  eventIndex[string]
 	events   sync.Map // Other comparable keys to *handlerList.
 	mu       sync.Mutex
+	bindings handlerBindings
 }
 
-// Subscribe appends handler to event. Invalid keys and nil handlers return false.
+// Subscribe appends handler to event. Invalid keys and unidentifiable handlers return false.
 func (p *DynamicPool) Subscribe(event any, handler Handler) bool {
-	if handler == nil {
+	if !isIdentifiableHandler(handler) {
 		return registrationRejected
 	}
 	switch key := event.(type) {
@@ -37,9 +38,9 @@ func (p *DynamicPool) Subscribe(event any, handler Handler) bool {
 }
 
 // Unsubscribe removes the first matching registration from future triggers.
-// Pass the same saved function value used with Subscribe.
+// Use the same object or saved function value as Subscribe.
 func (p *DynamicPool) Unsubscribe(event any, handler Handler) bool {
-	if handler == nil {
+	if !isIdentifiableHandler(handler) {
 		return subscriptionInactive
 	}
 	switch key := event.(type) {
@@ -80,10 +81,10 @@ func (p *DynamicPool) addOther(event any, handler Handler) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if list, found := p.events.Load(event); found {
-		p.events.Store(event, list.(*handlerList).appendHandler(handler))
+		p.events.Store(event, list.(*handlerList).appendHandler(p.bindings.bind(handler)))
 		return
 	}
-	p.events.Store(event, newSingleHandler(handler))
+	p.events.Store(event, newSingleHandler(p.bindings.bind(handler)))
 }
 
 func (p *DynamicPool) removeOther(event any, handler Handler) bool {
@@ -94,7 +95,7 @@ func (p *DynamicPool) removeOther(event any, handler Handler) bool {
 		return subscriptionInactive
 	}
 	list := value.(*handlerList)
-	index := list.indexOf(handler)
+	index := p.bindings.remove(*list, handler)
 	if index == missingHandlerIndex {
 		return subscriptionInactive
 	}

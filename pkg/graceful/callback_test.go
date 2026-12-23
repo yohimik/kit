@@ -146,3 +146,31 @@ func TestEndToEndWaitJoinsHandlers(t *testing.T) {
 		waitForEvent(t, waited)
 	})
 }
+
+func TestEndToEndHardHandlerJoinsAfterListenerStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		signals := make(chan os.Signal, 2)
+		var subscription graceful.Subscriptionx = graceful.NewSubscription(t.Context(), signals)
+		release := make(chan struct{})
+		returned := make(chan struct{})
+		subscription.RegisterHardHandler(func() {
+			subscription.Close()
+			<-release
+			close(returned)
+		})
+		signals <- os.Interrupt
+		signals <- syscall.SIGTERM
+		<-subscription.Done()
+		joined := make(chan struct{})
+		go func() { subscription.Wait(); close(joined) }()
+		synctest.Wait()
+		select {
+		case <-joined:
+			t.Fatal("Wait returned during hard shutdown")
+		default:
+		}
+		close(release)
+		<-joined
+		<-returned
+	})
+}

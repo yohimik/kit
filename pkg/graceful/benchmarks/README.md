@@ -14,7 +14,7 @@ Kit also starts and joins its listener and creates the broadcast channels.
 The Go comparison uses two cancelable contexts and handles only this pair of valid inputs.
 Kit also exposes per-signal channels and filters unrelated signals.
 
-## Docker measurements
+## Docker measurements before listener reuse
 
 Five 250 ms runs per implementation with Go 1.26.12 on Linux arm64 under Docker Desktop on an Apple M5.
 The range shows the lowest and highest time per operation across those runs.
@@ -49,3 +49,17 @@ The table shows single 1 s runs on the same host.
 Each stage creates a [static event](../../pubsub/static.go) only when it has a handler.
 The measured blobs were `1bf6971` for the event and `afc08d5` for [handler dispatch](../../pubsub/handler.go).
 Wrapping each no-argument callback for context dispatch adds one allocation per handler.
+
+## Listener reuse
+
+After the second signal, the listener unregisters and runs queued hard handlers. Soft handlers still have
+an independent worker. The [package benchmarks](../bench_test.go) use the same two workloads described above.
+
+These medians compare `b67abc8` with [graceful.go](../graceful.go) at `f52e0b2` and
+[handler dispatch](../../pubsub/handler.go) at `9eb7e7b`. Five alternating 250 ms runs used
+Go 1.27.5 on macOS arm64 on an Apple M5 with ten logical processors.
+
+| Benchmark | Before ns/op | Now ns/op | Before B/op | Now B/op | Before allocs/op | Now allocs/op |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shutdown | 891.4 | 885.8 | 832 | 848 | 8 | 8 |
+| ShutdownCallbacks | 1211.0 | 1044.0 | 1072 | 1048 | 16 | 14 |

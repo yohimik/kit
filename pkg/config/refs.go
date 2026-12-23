@@ -336,17 +336,27 @@ func (l *Loader) readRefTargets(node map[string]any) ([]string, bool, error) {
 			return nil, referencePresent, ErrRefTarget
 		}
 		return []string{value}, referencePresent, nil
+	case map[string]any:
+		targets, err := l.appendConditional(nil, value)
+		return targets, referencePresent, err
 	case []any:
 		if len(value) == noEntries {
 			return nil, referencePresent, fmt.Errorf(emptyTargetsErrorFormat, l.opts.RefKey)
 		}
 		targets := make([]string, initialLength, len(value))
 		for i, item := range value {
-			target, ok := item.(string)
-			if !ok || strings.TrimSpace(target) == emptyPath {
+			if selector, ok := item.(map[string]any); ok {
+				selected, err := l.appendConditional(targets, selector)
+				if err != nil {
+					return nil, referencePresent, err
+				}
+				targets = selected
+				continue
+			}
+			if !isReferencePath(item) {
 				return nil, referencePresent, fmt.Errorf(invalidTargetErrorFormat, l.opts.RefKey, i)
 			}
-			targets = append(targets, target)
+			targets = append(targets, item.(string))
 		}
 		return targets, referencePresent, nil
 	default:

@@ -9,20 +9,30 @@ Run handlers synchronously in registration order. Import `github.com/yohimik/kit
 
 ## Pass context between handlers
 
-A `pubsub.Handler` has the signature `func(context.Context) (context.Context, error)`.
+Implement `pubsub.Handlerx` (also named `Handler`) on an object or convert a function with `pubsub.HandlerFunc(fn)`.
+The interface has one method, `Handle(context.Context) (context.Context, error)`.
 Each handler receives the context returned by the previous handler. Return `ctx, nil` to leave it unchanged.
 
 ```go
 type workerKey struct{}
 
-var ready pubsub.Static
-ready.RegisterHandler(func(ctx context.Context) (context.Context, error) {
-    return context.WithValue(ctx, workerKey{}, "worker-1"), nil
-})
-ready.RegisterHandler(func(ctx context.Context) (context.Context, error) {
-    return ctx, startWorker(ctx)
-})
+type worker struct{}
 
+func (worker) Handle(ctx context.Context) (context.Context, error) {
+    return ctx, startWorker(ctx)
+}
+
+func register(ready pubsub.Staticx) {
+    ready.RegisterHandler(pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) {
+        return context.WithValue(ctx, workerKey{}, "worker-1"), nil
+    }))
+    ready.RegisterHandler(worker{})
+}
+```
+
+```go
+var ready pubsub.Static
+register(&ready)
 updated, err := ready.Trigger(ctx)
 if err != nil {
     return err
@@ -35,8 +45,12 @@ fmt.Println(updated.Value(workerKey{}))
 - Pass a non-nil context. A handler that returns `nil, nil` stops delivery with `pubsub.ErrNilContext`.
 - Handlers decide how to respond to cancellation. A panic propagates to the caller and skips the remaining handlers.
 
-When migrating existing handlers, add the two results to the function signature and return `ctx, nil` after successful work.
-Check the error returned by `Trigger`.
+When migrating from function-only registration, change variables of function type `pubsub.Handler` to
+`pubsub.HandlerFunc`. Wrap ordinary functions at registration and replacement. Objects with a `Handle` method
+can be passed directly. Nil interfaces, typed nil pointers and nil functions are rejected.
+
+Accept `Eventx` for delivery, `Staticx` or `Dynamicx` for registration, and `Subscriptionx` for replacing and
+removing one registration. Both keyed pools implement `Poolx`.
 
 ## Manage several events
 
@@ -45,11 +59,11 @@ The key selects the list. Put request values in the context.
 
 ```go
 var pool pubsub.DynamicPool
-refresh := func(ctx context.Context) (context.Context, error) {
+var refresh pubsub.HandlerFunc = func(ctx context.Context) (context.Context, error) {
     return ctx, refreshWorkers(ctx)
 }
 pool.Subscribe("workers.changed", refresh)
-pool.Subscribe("workers.ready", startWorkers)
+pool.Subscribe("workers.ready", pubsub.HandlerFunc(startWorkers))
 
 updated, err := pool.Trigger(ctx, "workers.changed")
 pool.Unsubscribe("workers.changed", refresh)
@@ -61,7 +75,9 @@ return updated, err
 - Unknown keys return the input context and nil. Invalid keys, including slices and NaNs, return the input context and `pubsub.ErrInvalidEvent`.
 - `Subscribe` and `Unsubscribe` report whether the pool changed. Both reject invalid keys and nil handlers.
 - Save the function value you subscribe with and pass it to `Unsubscribe`. For a bound method, assign
-  `handler := worker.Refresh` once. Evaluating the method again can produce a different value.
+  `handler := pubsub.HandlerFunc(worker.Refresh)` once. Evaluating the method again can produce a different value.
+  Pools compare object handlers by Go equality. Pass a pointer for objects that contain slices, maps or other
+  non-comparable values. The pool rejects values it cannot match again, including values containing NaN.
   Registering a handler twice calls it twice. Removal takes out the first matching registration.
 - `StaticPool` allows registration and removal until the first valid trigger. That trigger freezes the entire pool,
   even when the key is missing. `DynamicPool` allows changes at any time and drops a key when its last handler leaves.
@@ -76,8 +92,8 @@ If registration races the first trigger, a successful registration participates 
 
 ```go
 var changed pubsub.Dynamic
-sub := changed.RegisterHandler(refresh)
-sub.Replace(rebuild)
+sub := changed.RegisterHandler(pubsub.HandlerFunc(refresh))
+sub.Replace(pubsub.HandlerFunc(rebuild))
 updated, err := changed.Trigger(ctx)
 sub.Unsubscribe()
 return updated, err
@@ -97,6 +113,9 @@ In tests, call `Trigger` with `t.Context()` and check its results directly.
 See the [examples](example_test.go), [event tests](integration_test.go) and [pool tests](pool_test.go).
 
 ## Performance
+
+The event binds the handler's method once during registration. Pool writers track object identity for removal.
+Triggering a function or object uses the same callback list and adds no allocations.
 
 Use built-in `int` or `string` keys for frequent triggers. Both pools have dedicated lookups for these types.
 Other comparable keys, including defined types such as `type EventID int`, use the general lookup and retain their type identity.

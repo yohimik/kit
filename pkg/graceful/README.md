@@ -1,7 +1,7 @@
 # graceful
 
 Listen for interrupts and termination requests. Share one subscription across the workers that need to stop.
-Import `github.com/yohimik/kit/pkg/graceful`.
+Import `github.com/yohimik/kit/pkg/graceful`. Accept `graceful.Subscriptionx` to inject a listener or a test double.
 
 ## Soft and hard shutdown
 
@@ -30,7 +30,9 @@ s.Wait()
 ```
 
 - Register one or more callbacks per stage. Each registration runs once. Nil callbacks are ignored.
-- Handlers queued for the same stage run in registration order. The stages use independent workers so a slow soft callback cannot block escalation. With back-to-back signals, callbacks from different stages can overlap or start in either order. Make shared operations such as `cancelPending` safe to repeat.
+- Handlers queued for the same stage run in registration order. The listener starts a separate worker only for queued soft callbacks.
+  After the second signal it unregisters, closes `Done()` and runs queued hard callbacks itself.
+  A slow soft callback cannot block escalation. With back-to-back signals, callbacks from different stages can overlap or start in either order. Make shared operations such as `cancelPending` safe to repeat.
 - A callback registered after its stage fires runs immediately in the registering goroutine. If the listener stops before a stage fires, it discards that stage's registrations.
 - Use `WatchSoftShutdown()` and `WatchHardShutdown()` to wait on channels. Each channel closes when its stage fires, before the queued handlers finish.
 
@@ -86,7 +88,7 @@ s.Wait()
 ```
 
 The caller owns the channel. Closing it ends the subscription. Other signals are ignored.
-An already canceled context leaves queued signals untouched.
+An already canceled context leaves queued signals untouched and starts no listener goroutine.
 See the [callback tests](callback_test.go) and [signal tests](integration_test.go) for escalation, concurrent registration and cancellation.
 
 ## Performance

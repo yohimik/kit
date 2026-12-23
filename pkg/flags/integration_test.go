@@ -12,7 +12,7 @@ import (
 
 func TestEndToEndSubcommandOverrides(t *testing.T) {
 	args := []string{"--log-level=debug", "build", "--jobs=4,2", "--cache=false", "app"}
-	global := flags.Set{"log-level": {Key: "logLevel"}}
+	var global flags.Setx = flags.Set{"log-level": {Key: "logLevel"}}
 	overrides, rest, err := global.Parse(args)
 	if err != nil {
 		t.Fatal(err)
@@ -25,11 +25,12 @@ func TestEndToEndSubcommandOverrides(t *testing.T) {
 	build.IntSlice("jobs", nil, "")
 	build.Bool("cache", true, "")
 	build.String("target", "local", "")
-	bindings := pflagbind.Bindings{
+	var mappings pflagbind.Bindingsx = pflagbind.Bindings{
 		"build.jobs":   "jobs",
 		"build.cache":  "cache",
 		"build.target": "target",
-	}.Bind(build)
+	}
+	var bindings pflagbind.Boundx = mappings.Bind(build)
 	if err := build.Parse(rest[1:]); err != nil {
 		t.Fatal(err)
 	}

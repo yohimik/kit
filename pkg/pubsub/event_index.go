@@ -29,9 +29,10 @@ func hashInteger(key int) uint64 {
 type eventIndex[K comparable] [shardCount]eventShard[K]
 
 type eventShard[K comparable] struct {
-	current atomic.Pointer[bucketTable[K]]
-	mu      sync.Mutex
-	keys    int
+	current  atomic.Pointer[bucketTable[K]]
+	mu       sync.Mutex
+	keys     int
+	bindings handlerBindings
 }
 
 type bucketTable[K comparable] []atomic.Pointer[poolEntry[K]]
@@ -72,7 +73,7 @@ func (index *eventIndex[K]) add(hash uint64, key K, handler Handler) {
 	for entry := link.Load(); entry != nil; entry = link.Load() {
 		if entry.key == key {
 			// Only the writer touches the new slot beyond the published prefix.
-			entry.replaceHandlers(link, append(entry.handlers, handler))
+			entry.replaceHandlers(link, append(entry.handlers, shard.bindings.bind(handler)))
 			return
 		}
 		link = &entry.next
@@ -82,7 +83,7 @@ func (index *eventIndex[K]) add(hash uint64, key K, handler Handler) {
 		table = shard.resize(len(*table) * bucketGrowthFactor)
 	}
 	head := table.bucket(hash)
-	entry := &poolEntry[K]{key: key, hash: hash, handlers: handlerList{handler}}
+	entry := &poolEntry[K]{key: key, hash: hash, handlers: handlerList{shard.bindings.bind(handler)}}
 	entry.next.Store(head.Load())
 	head.Store(entry)
 }
@@ -101,7 +102,7 @@ func (index *eventIndex[K]) remove(hash uint64, key K, handler Handler) bool {
 			link = &entry.next
 			continue
 		}
-		position := entry.handlers.indexOf(handler)
+		position := shard.bindings.remove(entry.handlers, handler)
 		if position == missingHandlerIndex {
 			return subscriptionInactive
 		}

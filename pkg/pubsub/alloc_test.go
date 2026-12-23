@@ -17,7 +17,7 @@ func TestTriggerAllocations(t *testing.T) {
 		static.RegisterHandler(handler)
 		dynamic.RegisterHandler(handler)
 	}
-	for _, trigger := range []pubsub.Handler{static.Trigger, dynamic.Trigger} {
+	for _, trigger := range []pubsub.HandlerFunc{static.Trigger, dynamic.Trigger} {
 		if got := testing.AllocsPerRun(1000, func() { trigger(ctx) }); got != 0 {
 			t.Errorf("trigger allocated %.2f times", got)
 		}
@@ -79,4 +79,25 @@ func TestVariableKeyAllocations(t *testing.T) {
 			t.Errorf("variable keys allocated %.2f times", got)
 		}
 	})
+}
+
+func TestObjectHandlerAllocations(t *testing.T) {
+	ctx := t.Context()
+	handler := &recorder{result: ctx}
+	var static pubsub.Static
+	var dynamic pubsub.Dynamic
+	var fixed pubsub.StaticPool
+	var mutable pubsub.DynamicPool
+	static.RegisterHandler(handler)
+	dynamic.RegisterHandler(handler)
+	fixed.Subscribe("key", handler)
+	mutable.Subscribe("key", handler)
+	if got := testing.AllocsPerRun(1000, func() {
+		static.Trigger(ctx)
+		dynamic.Trigger(ctx)
+		fixed.Trigger(ctx, "key")
+		mutable.Trigger(ctx, "key")
+	}); got != 0 {
+		t.Fatalf("object dispatch allocated %.2f times", got)
+	}
 }

@@ -60,3 +60,10 @@ func (m *Mock) Advance(delta time.Duration) time.Time {
 		}
 	}
 }
+
+// Mockx lets a test change the time observed through Clockx.
+type Mockx interface {
+	Clockx
+	Set(time.Time)
+	Advance(time.Duration) time.Time
+}

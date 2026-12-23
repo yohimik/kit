@@ -65,7 +65,7 @@ func BenchmarkPoolUpdates(b *testing.B) {
 			for range count {
 				pool.Subscribe("run", passContext)
 			}
-			handler := func(ctx context.Context) (context.Context, error) { return ctx, nil }
+			var handler pubsub.HandlerFunc = func(ctx context.Context) (context.Context, error) { return ctx, nil }
 			b.ReportAllocs()
 			for b.Loop() {
 				pool.Subscribe("run", handler)
@@ -112,6 +112,27 @@ func BenchmarkDynamicPoolResize(b *testing.B) {
 				for _, key := range keys {
 					pool.Unsubscribe(key, passContext)
 				}
+			}
+		})
+	}
+}
+
+func BenchmarkHandlerDispatch(b *testing.B) {
+	ctx := b.Context()
+	for _, tc := range []struct {
+		name    string
+		handler pubsub.Handlerx
+	}{
+		{"Function", passContext},
+		{"Object", &recorder{result: ctx}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var event pubsub.Static
+			event.RegisterHandler(tc.handler)
+			event.Trigger(ctx)
+			b.ReportAllocs()
+			for b.Loop() {
+				event.Trigger(ctx)
 			}
 		})
 	}

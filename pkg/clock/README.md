@@ -10,7 +10,8 @@ func expired(source clock.Clockx, deadline time.Time) bool {
 ```
 
 Use `clock.System{}` for deadlines and elapsed time. Each call reads `time.Now()`.
-All three clocks support concurrent reads.
+All three clocks support concurrent reads. Accept `Clockx` for reads, `Mockx` for tests that also set or advance time,
+and `Cachedx` for code that owns a cache and calls `Close`.
 
 ## Control time in tests
 
@@ -46,12 +47,16 @@ defer source.Close()
 stamp := source.Now()
 ```
 
-The first sample is available immediately. One goroutine refreshes it at the requested interval.
-The interval must be positive. An already canceled context returns its error.
-Scheduling delays can extend the interval. Samples are in local time and have no monotonic reading.
+The first sample is available immediately. The interval must be positive. An already canceled context returns its error.
+One short timer callback marks the sample as expired. The next `Now` reads the wall clock and starts a new interval.
+Concurrent readers share the refresh. A fresh read takes one atomic load and allocates nothing.
+Each refresh allocates an immutable time sample so that concurrent readers can finish using the previous one.
 
-Cancel the context or call `Close` to stop refreshing. `Close` waits for the goroutine and is safe to repeat.
-Reads continue to return the final sample.
+There is no dedicated goroutine per cache. An idle cache keeps its last sample until the next read.
+A delayed timer callback can extend the interval. Samples are in local time and have no monotonic reading.
+
+Cancel the context or call `Close` to stop refreshing. Calling `Close` repeatedly is safe.
+Closing an idle cache freezes the last sample, even if the interval has elapsed.
 
 ## Performance
 

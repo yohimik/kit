@@ -755,7 +755,7 @@ func TestRefListFailures(t *testing.T) {
 		{"a name that is blank", `{"env": {"$ref": ["./env.yaml", "  "]}}`,
 			"env: $ref[1] must name another config file"},
 		{"neither a file nor a list", `{"env": {"$ref": 7}}`,
-			"env: $ref must name another config file, or a list of them"},
+			"env: $ref must name another config file, a list of files or an environment selector"},
 		{"a file that is missing", `{"env": {"$ref": ["./env.yaml", "./absent.json"]}}`,
 			`env: $ref "./absent.json": cannot read`},
 		{"a file that is empty", `{"env": {"$ref": ["./env.yaml", "./empty.yaml"]}}`,

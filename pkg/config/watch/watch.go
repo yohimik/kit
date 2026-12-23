@@ -43,7 +43,15 @@ type Options[T any] struct {
 	Logger config.Loggerx
 }
 
-// Watcher holds the current value and the goroutine that keeps it current.
+// Watcherx exposes a live configuration and its lifecycle.
+type Watcherx[T any] interface {
+	Value() T
+	Files() []string
+	Close() error
+	Done() <-chan struct{}
+}
+
+// Watcher holds the last successful load and tracks its source files.
 type Watcher[T any] struct {
 	opts     Options[T]
 	log      config.Loggerx
@@ -86,27 +94,38 @@ func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	fs, err := fsnotify.NewWatcher()
-	if err != nil {
-		return nil, err
+	var fs *fsnotify.Watcher
+	if len(files) != noFiles {
+		fs, err = fsnotify.NewWatcher()
+		if err != nil {
+			return nil, err
+		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	w := &Watcher[T]{
-		opts:        opts,
-		log:         log,
-		debounce:    debounce,
-		fs:          fs,
-		done:        make(chan struct{}),
-		cancel:      cancel,
-		watchedDirs: make(map[string]struct{}),
+		opts:     opts,
+		log:      log,
+		debounce: debounce,
+		fs:       fs,
+		done:     make(chan struct{}),
+		cancel:   cancel,
+		value:    value,
 	}
-	if err := w.retarget(value, files); err != nil {
-		cancel()
-		return nil, errors.Join(err, fs.Close())
+	if fs != nil {
+		w.watchedDirs = make(map[string]struct{})
+		if err := w.retarget(value, files); err != nil {
+			cancel()
+			return nil, errors.Join(err, fs.Close())
+		}
 	}
 	if log.Enabled(config.LevelInfo) {
 		log.Log(config.LevelInfo, config.EventWatchStarted,
 			config.Str(pathFieldKey, first(files)), config.Num(filesFieldKey, len(files)))
+	}
+	if fs == nil {
+		// A fileless load has no source of reload events.
+		context.AfterFunc(ctx, w.finish)
+		return w, nil
 	}
 	go w.run(ctx)
 	return w, nil
@@ -139,18 +158,22 @@ func (w *Watcher[T]) Close() error {
 // Done closes after the watcher releases its resources.
 func (w *Watcher[T]) Done() <-chan struct{} { return w.done }
 
+func (w *Watcher[T]) finish() {
+	w.cancel()
+	if w.fs != nil {
+		w.closeErr = w.fs.Close()
+	}
+	if w.log.Enabled(config.LevelDebug) {
+		w.log.Log(config.LevelDebug, config.EventWatchStopped, config.Str(pathFieldKey, first(w.Files())))
+	}
+	close(w.done)
+}
+
 func (w *Watcher[T]) run(ctx context.Context) {
+	defer w.finish()
 	timer := time.NewTimer(DefaultDebounce)
 	timer.Stop()
-	defer func() {
-		timer.Stop()
-		w.cancel()
-		w.closeErr = w.fs.Close()
-		if w.log.Enabled(config.LevelDebug) {
-			w.log.Log(config.LevelDebug, config.EventWatchStopped, config.Str(pathFieldKey, first(w.Files())))
-		}
-		close(w.done)
-	}()
+	defer timer.Stop()
 
 	for {
 		select {

@@ -30,7 +30,7 @@ type Subscription struct {
 
 // RegisterHandler appends a handler. A nil handler returns a zero Subscription.
 func (d *Dynamic) RegisterHandler(handler Handler) Subscription {
-	if handler == nil {
+	if isNilHandler(handler) {
 		return Subscription{}
 	}
 	d.mu.Lock()
@@ -38,9 +38,9 @@ func (d *Dynamic) RegisterHandler(handler Handler) Subscription {
 	d.lastID++
 	d.ids = append(d.ids, d.lastID)
 	if current := d.current.Load(); current != nil {
-		d.current.Store(current.appendHandler(handler))
+		d.current.Store(current.appendHandler(bindHandler(handler)))
 	} else {
-		d.current.Store(newSingleHandler(handler))
+		d.current.Store(newSingleHandler(bindHandler(handler)))
 	}
 	return Subscription{event: d, id: d.lastID}
 }
@@ -57,7 +57,7 @@ func (d *Dynamic) Trigger(ctx context.Context) (context.Context, error) {
 // Replace updates the handler in place in the registration order.
 // It returns false for a nil handler or an inactive subscription.
 func (s Subscription) Replace(handler Handler) bool {
-	return handler != nil && s.update(handler)
+	return !isNilHandler(handler) && s.update(handler)
 }
 
 // Unsubscribe removes this registration from future snapshots. It reports
@@ -81,7 +81,7 @@ func (s Subscription) update(handler Handler) bool {
 	if handler != nil {
 		next := newHandlerList(len(current))
 		copy(*next, current)
-		(*next)[index] = handler
+		(*next)[index] = bindHandler(handler)
 		d.current.Store(next)
 		return subscriptionUpdated
 	}

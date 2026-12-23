@@ -11,11 +11,27 @@ import (
 	"github.com/yohimik/kit/pkg/pubsub"
 )
 
-const shutdownStageCount = 2
+const (
+	shutdownStageCount      = 2
+	hardCallbackWorkerCount = 1
+)
 
 type stage struct {
 	event    chan struct{}
-	handlers *pubsub.Static
+	handlers pubsub.Staticx
+}
+
+// Subscriptionx exposes shutdown events and the listener lifecycle.
+type Subscriptionx interface {
+	Interrupt() <-chan struct{}
+	Terminate() <-chan struct{}
+	WatchSoftShutdown() <-chan struct{}
+	WatchHardShutdown() <-chan struct{}
+	RegisterSoftHandler(func())
+	RegisterHardHandler(func())
+	Done() <-chan struct{}
+	Close()
+	Wait()
 }
 
 // Subscription dispatches callbacks and broadcasts shutdown events.
@@ -61,33 +77,50 @@ func newSubscription(ctx context.Context, signals <-chan os.Signal, unregister f
 		done:      make(chan struct{}),
 		stop:      make(chan struct{}),
 	}
+	if ctx.Err() != nil {
+		s.finish(unregister)
+		return s
+	}
 	go func() {
-		defer s.finish()
-		if unregister != nil {
-			defer unregister()
+		hard := s.listen(ctx, signals)
+		if hard != nil {
+			s.callbacks.Add(hardCallbackWorkerCount)
+			defer s.callbacks.Done()
 		}
-		s.listen(ctx, signals)
+		// Release the listener before running hard callbacks so they can call Close.
+		s.finish(unregister)
+		if hard != nil {
+			hard.Trigger(ctx)
+		}
 	}()
 	return s
 }
 
-func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) {
-	var previous os.Signal
-	for _, current := range [...]*stage{&s.soft, &s.hard} {
-		sig := s.nextSignal(ctx, signals)
-		if sig == nil {
-			return
-		}
-		if sig != previous {
-			switch sig {
-			case os.Interrupt:
-				close(s.interrupt)
-			case syscall.SIGTERM:
-				close(s.terminate)
-			}
-		}
-		s.dispatch(ctx, current)
-		previous = sig
+func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) pubsub.Eventx {
+	first := s.nextSignal(ctx, signals)
+	if first == nil {
+		return nil
+	}
+	s.notify(first)
+	if soft := s.dispatch(&s.soft); soft != nil {
+		s.callbacks.Go(func() { soft.Trigger(ctx) })
+	}
+	second := s.nextSignal(ctx, signals)
+	if second == nil {
+		return nil
+	}
+	if second != first {
+		s.notify(second)
+	}
+	return s.dispatch(&s.hard)
+}
+
+func (s *Subscription) notify(sig os.Signal) {
+	switch sig {
+	case os.Interrupt:
+		close(s.interrupt)
+	case syscall.SIGTERM:
+		close(s.terminate)
 	}
 }
 
@@ -153,28 +186,27 @@ func (s *Subscription) registerHandler(current *stage, handler func()) {
 		if current.handlers == nil {
 			current.handlers = new(pubsub.Static)
 		}
-		current.handlers.RegisterHandler(func(ctx context.Context) (context.Context, error) {
+		current.handlers.RegisterHandler(pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) {
 			handler()
 			return ctx, nil
-		})
+		}))
 	}
 	s.mu.Unlock()
 }
 
-func (s *Subscription) dispatch(ctx context.Context, current *stage) {
+func (s *Subscription) dispatch(current *stage) pubsub.Eventx {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	close(current.event)
 	handlers := current.handlers
 	current.handlers = nil
-	s.mu.Unlock()
-
-	// One worker per triggered stage keeps escalation independent of slow cleanup.
-	if handlers != nil {
-		s.callbacks.Go(func() { handlers.Trigger(ctx) })
-	}
+	return handlers
 }
 
-func (s *Subscription) finish() {
+func (s *Subscription) finish(unregister func()) {
+	if unregister != nil {
+		unregister()
+	}
 	s.mu.Lock()
 	s.soft.handlers = nil
 	s.hard.handlers = nil

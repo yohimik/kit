@@ -1,6 +1,7 @@
 package clock_test
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -36,4 +37,29 @@ func BenchmarkMockAdvance(b *testing.B) {
 	for b.Loop() {
 		mock.Advance(time.Second)
 	}
+}
+
+func BenchmarkCachedLifecycle(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		cache, err := clock.NewCached(b.Context(), time.Hour)
+		if err != nil {
+			b.Fatal(err)
+		}
+		cache.Close()
+	}
+}
+
+func BenchmarkParallelCachedNow(b *testing.B) {
+	cache, err := clock.NewCached(b.Context(), time.Millisecond)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer cache.Close()
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			runtime.KeepAlive(cache.Now())
+		}
+	})
 }

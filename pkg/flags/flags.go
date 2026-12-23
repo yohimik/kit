@@ -28,6 +28,11 @@ type Flag struct {
 	Kind Kind
 }
 
+// Setx parses options into explicit overrides and unconsumed arguments.
+type Setx interface {
+	Parse([]string) (map[string]any, []string, error)
+}
+
 // Set maps long option names (without "--") to destinations. A read-only
 // Set can be used by concurrent calls to Parse.
 type Set map[string]Flag

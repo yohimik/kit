@@ -6,6 +6,17 @@ import "github.com/spf13/pflag"
 
 const initialBindingCount = 0
 
+// Bindingsx resolves override names for a parsed flag set.
+type Bindingsx interface {
+	Bind(*pflag.FlagSet) Bound
+	Overrides(*pflag.FlagSet) map[string]any
+}
+
+// Boundx supplies current overrides from an already bound set.
+type Boundx interface {
+	Overrides() map[string]any
+}
+
 // Bindings maps config paths to registered flag names without leading dashes.
 type Bindings map[string]string
 

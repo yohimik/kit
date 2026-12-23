@@ -392,3 +392,26 @@ func BenchmarkFold(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkReadSettings(b *testing.B) {
+	loader := NewLoader(Options{
+		ReadFile: func(path string) ([]byte, error) {
+			if path == "app.json" {
+				return []byte(`{"$ref":{"env":"STAGE","cases":{"prod":"live.json"}}}`), nil
+			}
+			return []byte(`{"name":"service","server":{"port":80,"host":"local"}}`), nil
+		},
+		LookupEnv: func(name string) (string, bool) { return "prod", name == "STAGE" },
+	})
+	sources := Sources{
+		Environment: EnvBinding{Prefix: "APP_", Keys: []string{"server.port"}, Environ: []string{"APP_SERVER_PORT=81"}},
+		Flags:       Overrides{"server.port": 8080},
+	}
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := loader.ReadSettings(ctx, "app.json", sources); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

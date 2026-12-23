@@ -21,13 +21,13 @@ const (
 type Static struct {
 	gate     registrationGate
 	handlers handlerList
-	first    [singleHandlerCount]Handler
+	first    [singleHandlerCount]HandlerFunc
 }
 
 // RegisterHandler adds a handler and reports whether it was accepted.
 // Nil handlers and registrations after the first trigger are rejected.
 func (s *Static) RegisterHandler(handler Handler) bool {
-	if handler == nil {
+	if isNilHandler(handler) {
 		return registrationRejected
 	}
 	s.gate.mu.Lock()
@@ -36,10 +36,10 @@ func (s *Static) RegisterHandler(handler Handler) bool {
 		return registrationRejected
 	}
 	if s.handlers == nil {
-		s.first[firstHandlerIndex] = handler
+		s.first[firstHandlerIndex] = bindHandler(handler)
 		s.handlers = s.first[:]
 	} else {
-		s.handlers = append(s.handlers, handler)
+		s.handlers = append(s.handlers, bindHandler(handler))
 	}
 	return registrationAccepted
 }
