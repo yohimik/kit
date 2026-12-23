@@ -354,3 +354,36 @@ func TestEndToEndRepeatedConditionField(t *testing.T) {
 		t.Errorf("edit returned %s, %v after %d calls", owner, err, calls)
 	}
 }
+
+func TestEndToEndJSONConditionChecks(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, fileFixture{dir: dir, name: "live.json", body: `{"port":80}`})
+	writeFile(t, fileFixture{dir: dir, name: "other.json", body: `{"mode":"local"}`})
+	for _, tc := range []struct {
+		body      string
+		duplicate bool
+	}{
+		{`{"a":{"$ref":"other.json"},"z":{"$ref":{"\u0069f":"one","i\u0066":"two","then":"live.json"}}}`, true},
+		{`{"items":[{"x":1,"x":2}],"db":{"$ref":{"if":"ok","then":"live.json"}}}`, true},
+		{`{"items":[{"url":"https://example.test"}],"db":{"$ref":{"if":"ok","then":"live.json"}}}`, false},
+		{`{"db":{"\u0024re\u0066":{"if":"ok","then":"live.json"}}}`, false},
+		{`{"items":[{"id":1},{"id":2}],"db":{"$ref":{"\u0069f":"ok","then":"live.json"}}}`, false},
+	} {
+		path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: tc.body})
+		calls := 0
+		l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+			calls++
+			return true, nil
+		})})
+		tree, err := l.ReadTree(t.Context(), path)
+		if tc.duplicate {
+			if tree != nil || !errors.Is(err, ErrFoldCollision) || calls != 0 {
+				t.Fatalf("ambiguous %s ran %d conditions: %v, %v", tc.body, calls, tree, err)
+			}
+			continue
+		}
+		if err != nil || calls != 1 || tree.Root["db"].(map[string]any)["port"] != float64(80) {
+			t.Fatalf("valid %s ran %d conditions: %v, %v", tc.body, calls, tree, err)
+		}
+	}
+}

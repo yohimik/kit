@@ -31,6 +31,7 @@ func TestAllocationBudget(t *testing.T) {
 	editJSON := newEditBenchmarkLoader(jsonPath, `{"db":{"$ref":"db.json"},"local":"here"}`)
 	editYAML := newEditBenchmarkLoader(yamlPath, "db: {$ref: db.json}\nlocal: here\n")
 	editKeys := []string{"db", "port"}
+	conditional := newConditionBenchmarkLoader(jsonPath, 0)
 	files, chainPath := buildBenchmarkChain(8)
 	chain := newBenchmarkLoader(files)
 
@@ -61,6 +62,11 @@ func TestAllocationBudget(t *testing.T) {
 			name:   "ReadTree/refDepth8",
 			budget: 233, // nine files with nested references
 			run:    func() { allocTree, operationErr = chain.ReadTree(ctx, chainPath) },
+		},
+		{
+			name:   "ReadTree/conditional",
+			budget: 45,
+			run:    func() { allocTree, operationErr = conditional.ReadTree(ctx, jsonPath) },
 		},
 		{
 			name:   "ResolveEdit/json",

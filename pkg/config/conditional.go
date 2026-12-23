@@ -11,6 +11,8 @@ import (
 
 const (
 	referenceIfKey           = "if"
+	jsonFieldSeparator       = ":"
+	jsonConditionName        = jsonQuote + referenceIfKey + jsonQuote
 	referenceThenKey         = "then"
 	referenceElifKey         = "elif"
 	referenceElseKey         = "else"
@@ -157,6 +159,32 @@ func appendBranch(targets []string, branch any) []string {
 		targets = append(targets, item.(string))
 	}
 	return targets
+}
+
+// Each JSON field consumes a colon. When the built-in decoder produced
+// exactly as many keys, no duplicate could have been lost. Colons inside
+// strings make the count inconclusive and fall back to token validation.
+func isConditionCheckRequired(content []byte, doc any) bool {
+	if !isPossibleJSONKey(content, jsonConditionName) {
+		return referenceAbsent
+	}
+	return bytes.Count(content, []byte(jsonFieldSeparator)) != countJSONFields(doc)
+}
+
+func countJSONFields(value any) int {
+	count := noEntries
+	switch node := value.(type) {
+	case map[string]any:
+		count = len(node)
+		for _, child := range node {
+			count += countJSONFields(child)
+		}
+	case []any:
+		for _, child := range node {
+			count += countJSONFields(child)
+		}
+	}
+	return count
 }
 
 // Reject repeated condition fields before running any scripts.

@@ -1,8 +1,9 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package config
 
 import "os/exec"
 
-// CommandContext cancels the shell process on platforms without Unix process groups.
-func configureShell(*exec.Cmd) {}
+func runShell(cmd *exec.Cmd) error {
+	return cmd.Run()
+}

@@ -141,7 +141,9 @@ names a file or a nonempty list of files. Quote single-line scripts so YAML read
   necessary. `Shell.Env` defaults to the process environment. Set it to a slice of `KEY=value` strings
   to pass a specific environment. Flag and file overrides do not populate it.
 - `Shell.Timeout` defaults to five seconds per command. Use a context deadline to bound the entire
-  load. Cancellation stops the shell and, on Unix, its process group. Keep scripts in the foreground.
+  load. On completion or cancellation, the loader stops remaining processes in the shell's Unix
+  process group or Windows job. Keep scripts in the foreground. A process that detaches from the
+  group can outlive the load.
 
 `Tree.Files`, `ResolveEdit` and the watcher use the chosen files. A merged edit remains ambiguous.
 Reads, edit resolution and reloads can run the same condition again. Keep conditions repeatable.
@@ -351,8 +353,9 @@ dispat exec compare --for space:pkg --in pkg:config
 ```
 
 The fixtures use in-memory files except for directory discovery and writes.
-`BenchmarkShellCondition` includes starting the shell. `BenchmarkReadSettings` uses an injected
-condition to measure the loader separately.
+`BenchmarkShellCondition` includes starting the shell. `BenchmarkReadSettings` and
+`BenchmarkConditionalReference` use an injected condition to measure the loader separately.
+The latter resolves a JSON reference beside an empty list or a list of 4,096 numbers.
 `BenchmarkResolveEdit` measures reference lookup in JSON and YAML, both in a small document
 and beside an unrelated list of 2,001 numbers. `BenchmarkApplyEdits` includes the backup and file replacement.
 The [comparison suite](benchmarks) measures JSON loading and decoding against Viper and Koanf.
@@ -391,6 +394,7 @@ of this one.
 
 `gopkg.in/yaml.v3` and `github.com/pelletier/go-toml/v2`, for the two formats the standard library does not parse.
 `github.com/fsnotify/fsnotify` is used only by `config/watch`, so a program that does not reload never links it.
+`golang.org/x/sys/windows` manages the job that contains each shell condition on Windows.
 
 ## Licence
 

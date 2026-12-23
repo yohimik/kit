@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -13,6 +14,8 @@ import (
 
 const (
 	referenceKeyCount                = 1
+	jsonReferenceName                = jsonQuote + DefaultRefKey + jsonQuote
+	jsonUnicodeEscape                = `\u`
 	singleTargetCount                = 1
 	containerValue                   = true
 	scalarValue                      = false
@@ -92,6 +95,9 @@ func (r *refResolver) readDocument(ctx context.Context, path string) (any, error
 	if r.loader.opts.Formats != nil {
 		// Custom parsers may return shared trees.
 		doc = cloneValue(doc)
+	} else if source.format == jsonExtension && r.loader.opts.RefKey == DefaultRefKey &&
+		!isPossibleJSONKey(source.content, jsonReferenceName) {
+		return doc, nil
 	}
 	if r.loader.opts.Condition == nil {
 		return r.resolveValue(ctx, doc, path, rootKeyPath)
@@ -100,12 +106,18 @@ func (r *refResolver) readDocument(ctx context.Context, path string) (any, error
 	// Nested references must check their own document independently.
 	previous := r.conditionJSON
 	r.conditionJSON = nil
-	if source.format == jsonExtension {
+	if source.format == jsonExtension && (r.loader.opts.Formats != nil || isConditionCheckRequired(source.content, doc)) {
 		r.conditionJSON = source.content
 	}
 	resolved, err := r.resolveValue(ctx, doc, path, rootKeyPath)
 	r.conditionJSON = previous
 	return resolved, err
+}
+
+// An ASCII key can also be spelled with Unicode escapes. In that case
+// the decoded tree must decide whether the document contains references.
+func isPossibleJSONKey(content []byte, quotedKey string) bool {
+	return bytes.Contains(content, []byte(quotedKey)) || bytes.Contains(content, []byte(jsonUnicodeEscape))
 }
 
 func (r *refResolver) resolveValue(ctx context.Context, v any, file, label string) (any, error) {

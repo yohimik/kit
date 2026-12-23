@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"errors"
 	"os/exec"
 	"time"
 )
@@ -43,16 +42,14 @@ func (s Shell) Evaluate(ctx context.Context, script, dir string) (bool, error) {
 	cmd := exec.CommandContext(ctx, path, shellCommandFlag, script)
 	cmd.Dir = dir
 	cmd.Env = s.Env
-	configureShell(cmd)
-	err := cmd.Run()
+	err := runShell(cmd)
 	if ctx.Err() != nil {
 		return referenceAbsent, ctx.Err()
 	}
 	if err == nil {
 		return referencePresent, nil
 	}
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == falseExitStatus {
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == falseExitStatus {
 		return referenceAbsent, nil
 	}
 	return referenceAbsent, err

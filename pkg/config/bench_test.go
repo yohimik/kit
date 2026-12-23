@@ -485,3 +485,36 @@ func BenchmarkShellCondition(b *testing.B) {
 		}
 	}
 }
+
+func newConditionBenchmarkLoader(path string, size int) *Loader {
+	items := strings.TrimSuffix(strings.Repeat("123,", size), ",")
+	content := []byte(`{"db":{"$ref":{"if":"true","then":"live.json"}},"items":[` + items + `]}`)
+	live := []byte(`{"port":80}`)
+	return NewLoader(Options{
+		ReadFile: func(file string) ([]byte, error) {
+			if file == path {
+				return content, nil
+			}
+			return live, nil
+		},
+		Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil }),
+	})
+}
+
+// Separate condition selection from the cost of starting a shell.
+func BenchmarkConditionalReference(b *testing.B) {
+	for _, size := range []int{0, 4096} {
+		path := filepath.Join(b.TempDir(), "root.json")
+		l := newConditionBenchmarkLoader(path, size)
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			ctx := b.Context()
+			b.ReportAllocs()
+			for b.Loop() {
+				tree, err := l.ReadTree(ctx, path)
+				if err != nil || len(tree.Files) != 2 {
+					b.Fatalf("read returned %v, %v", tree, err)
+				}
+			}
+		})
+	}
+}
