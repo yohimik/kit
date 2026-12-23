@@ -237,8 +237,15 @@ is opened, when the edit is prepared and again when it is committed, and a file 
 
 `ResolveEdit` follows references at the document root and inside local overrides. It returns
 `ErrRefCycle` if the path loops and `ErrRefDepth` if it exceeds `MaxRefDepth`.
+Before following a reference, it checks the original JSON or YAML for duplicate keys along the
+selected path. Repeated case names in a JSON environment selector return `ErrFoldCollision`.
+Case names such as `live` and `LIVE` remain distinct. `ResolveEdit` refuses to follow a reference
+from a multi-document YAML stream.
+
 For YAML, use the key names returned by `ReadTree`. For example, an edit to `"42"` updates a key
-written as `0x2a` and keeps its spelling. New top-level keys such as `"null"` stay strings.
+written as `0x2a` and keeps its spelling. Trying to insert a literal `"0x2a"` beside that key returns
+`ErrFoldCollision`. New top-level keys such as `"null"` stay strings. If an alias supplies a mapping key,
+use the value of the anchored scalar as the key.
 
 When editing one key, malformed JSON and multi-document YAML are refused. Each segment of the edit path
 must have at most one case-insensitive match. If several keys match, the writer returns `ErrFoldCollision`

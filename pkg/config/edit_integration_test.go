@@ -262,3 +262,85 @@ func TestEndToEndAmbiguousNumericOwner(t *testing.T) {
 		t.Errorf("ambiguous edit returned %v", err)
 	}
 }
+
+func TestEndToEndDuplicateReferenceOwners(t *testing.T) {
+	t.Setenv("KIT_STAGE", "live")
+	for _, tc := range []struct {
+		name, body, key string
+	}{
+		{"duplicate.json", `{"db":{"$ref":"a.json"},"db":{"$ref":"b.json"}}`, "db"},
+		{"escaped.json", `{"db":{"$ref":"a.json","$r\u0065f":"b.json"}}`, "db"},
+		{"selector.json", `{"db":{"$ref":[{"env":"KIT_STAGE","cases":{"live":"a.json","live":"b.json"}}]}}`, "db"},
+		{"numeric.yaml", "42: {$ref: a.json}\n0x2a: {$ref: b.json}\n", "42"},
+		{"merged.yaml", "defaults: &source {42: {$ref: a.json}, 0x2a: {$ref: b.json}}\n<<: [*source]\n", "42"},
+		{"stream.yaml", "db: {$ref: a.json}\n---\ndb: {$ref: b.json}\n", "db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root := writeFile(t, fileFixture{dir: dir, name: tc.name, body: tc.body})
+			for _, name := range []string{"a.json", "b.json"} {
+				writeFile(t, fileFixture{dir: dir, name: name, body: `{"port":80}`})
+			}
+			target, keys, err := resolveEdit(t, root, []string{tc.key, "port"})
+			if err == nil || target != "" || keys != nil {
+				t.Fatalf("ambiguous owner resolved to %q %q, %v", target, keys, err)
+			}
+			if tc.name != "stream.yaml" && !errors.Is(err, ErrFoldCollision) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestEndToEndYAMLKeyAlias(t *testing.T) {
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.yaml", body: "key: &alias name\n*alias: initial\n"})
+	if err := applyEdits(t, path, Edit{KeyPath: []string{"name"}, Value: "updated"}); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := readTree(t, path)
+	if err != nil || tree.Root["name"] != "updated" || len(tree.Root) != 2 {
+		t.Fatalf("edited alias returned %v, %v", tree, err)
+	}
+	if err := applyEdits(t, path, Edit{KeyPath: []string{"alias"}, Value: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	tree, err = readTree(t, path)
+	if err != nil || tree.Root["name"] != "updated" || tree.Root["alias"] != "other" {
+		t.Fatalf("edited alias label returned %v, %v", tree, err)
+	}
+}
+
+func TestEndToEndLiteralKeyConflictsWithYAMLNumber(t *testing.T) {
+	const original = "0x2a: first\n"
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.yaml", body: original})
+	err := applyEdits(t, path, Edit{KeyPath: []string{"0x2a"}, Value: "second"})
+	if !errors.Is(err, ErrFoldCollision) || readBack(t, path) != original {
+		t.Fatalf("literal insertion changed a numeric key: %v", err)
+	}
+	if _, err := os.Stat(path + BackupSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected backup status: %v", err)
+	}
+}
+
+func TestEndToEndReferencedAliasesAndSelectors(t *testing.T) {
+	t.Setenv("KIT_STAGE", "live")
+	dir := t.TempDir()
+	target := writeFile(t, fileFixture{dir: dir, name: "live.json", body: `{"port":80}`})
+	for _, tc := range []struct{ name, body string }{
+		{"alias.yml", "defaults: &source {$ref: live.json}\ndb: *source\n"},
+		{"inherited.yml", "defaults: &source {$ref: live.json}\ndb: {<<: *source}\n"},
+		{"selector.json", `{"db":{"$ref":[{"env":"KIT_STAGE","cases":{"live":["live.json"],"LIVE":"other.json"}}]}}`},
+	} {
+		path := writeFile(t, fileFixture{dir: dir, name: tc.name, body: tc.body})
+		keys := []string{"db", "port"}
+		var reads []string
+		l := NewLoader(Options{ReadFile: func(file string) ([]byte, error) {
+			reads = append(reads, file)
+			return os.ReadFile(file)
+		}})
+		owner, rest, err := l.ResolveEdit(t.Context(), path, keys)
+		if err != nil || owner != target || !slices.Equal(rest, []string{"port"}) || !slices.Equal(keys, []string{"db", "port"}) || !slices.Equal(reads, []string{path, target}) {
+			t.Fatalf("%s resolved %q to %q %q after reading %q, %v", tc.name, keys, owner, rest, reads, err)
+		}
+	}
+}

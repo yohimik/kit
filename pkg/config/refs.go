@@ -79,7 +79,7 @@ type refFrame struct {
 }
 
 func (r *refResolver) readDocument(ctx context.Context, path string) (any, error) {
-	doc, err := r.loader.decodeFile(ctx, r.log, path)
+	doc, _, err := r.loader.decodeFile(ctx, r.log, path)
 	if err != nil {
 		return nil, &FileError{Path: path, Err: err}
 	}
@@ -401,16 +401,16 @@ func readDocumentObject(doc any, path string) (map[string]any, error) {
 	}
 }
 
-func (l *Loader) decodeFile(ctx context.Context, log Loggerx, path string) (any, error) {
+func (l *Loader) decodeFile(ctx context.Context, log Loggerx, path string) (any, []byte, error) {
 	if err := contextError(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	content, err := l.opts.ReadFile(path)
 	if ctxErr := contextError(ctx); ctxErr != nil {
-		return nil, ctxErr
+		return nil, nil, ctxErr
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	formats := l.opts.Formats
@@ -422,16 +422,16 @@ func (l *Loader) decodeFile(ctx context.Context, log Loggerx, path string) (any,
 		parse, ok = formats[fallbackExtension]
 	}
 	if !ok || parse == nil {
-		return nil, ErrUnsupportedFormat
+		return nil, nil, ErrUnsupportedFormat
 	}
 	if log.Enabled(LevelTrace) {
 		log.Log(LevelTrace, EventFileRead, Str(pathFieldKey, path), Num(bytesFieldKey, len(content)), Str(formatFieldKey, ext))
 	}
 	doc, err := parse(content)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return doc, contextError(ctx)
+	return doc, content, contextError(ctx)
 }
 
 // Some callers use nil to request the default logger.
