@@ -152,6 +152,35 @@ Use `config.ConditionFunc` to supply a test evaluator without starting a process
 This replaces the earlier `env`, `cases` and `default` form and removes `Options.LookupEnv`.
 Environment overrides for ordinary settings still use `EnvBinding`.
 
+### Stop detached jobs on Linux
+
+Use `config.CgroupShell` when a trusted condition may start a new session or process group.
+Give it the absolute path of a writable [cgroup v2 subtree](https://docs.kernel.org/admin-guide/cgroup-v2.html)
+delegated to the application. The ordinary `config.Shell` never checks or creates cgroups.
+
+```go
+loader := config.NewLoader(config.Options{
+    Condition: config.CgroupShell{
+        Parent: "/sys/fs/cgroup/my-service/conditions",
+        Shell:  config.Shell{Timeout: 2 * time.Second},
+    },
+})
+```
+
+Each evaluation creates a private child under `Parent` and starts the shell directly in it.
+On exit, timeout or cancellation the loader kills remaining jobs and removes that child.
+It leaves the parent and sibling evaluations alone. Cleanup can take up to an extra second
+while the kernel finishes stopping processes. Cleanup errors fail the load.
+
+The host must allow `clone3` with `CLONE_INTO_CGROUP` and provide writable `cgroup.kill`
+files (Linux 5.14 or later). A read-only cgroup mount or a container policy that blocks
+`clone3` prevents startup. If setup fails, the script does not run. On other platforms
+`CgroupShell.Evaluate` returns `errors.ErrUnsupported`.
+
+Conditions still run with the application's permissions. Keep configuration trusted.
+A script with permission to move tasks outside the subtree or start work through another
+service can leave processes beyond the loader's control.
+
 ## Decoding
 
 `DecodeObject` is the object rules and nothing else: the value has to be an object, no two of its keys may fold
@@ -360,6 +389,19 @@ The latter resolves a JSON reference beside an empty list or a list of 4,096 num
 and beside an unrelated list of 2,001 numbers. `BenchmarkApplyEdits` includes the backup and file replacement.
 The [comparison suite](benchmarks) measures JSON loading and decoding against Viper and Koanf.
 
+On Linux, set `KIT_TEST_CGROUP_PARENT` to an existing delegated directory to run the real
+cgroup tests and compare both evaluators with the same shell command. The detached job tests
+use `setsid`. Run these commands on the delegated host from the repository root.
+
+```sh
+export KIT_TEST_CGROUP_PARENT=/sys/fs/cgroup/my-service/conditions
+go test -race -count=1 -run '^TestEndToEndCgroup' ./pkg/config
+go test -run '^$' -bench '^Benchmark(Cgroup)?ShellCondition$' -benchmem -count=5 ./pkg/config
+```
+
+Without that variable, tests that require delegation and `BenchmarkCgroupShellCondition` skip.
+The loader never reads this variable.
+
 ## Compared to viper and koanf
 
 Named here as the two libraries most Go programs reach for, and only to say what is different. Neither is a dependency
@@ -394,7 +436,7 @@ of this one.
 
 `gopkg.in/yaml.v3` and `github.com/pelletier/go-toml/v2`, for the two formats the standard library does not parse.
 `github.com/fsnotify/fsnotify` is used only by `config/watch`, so a program that does not reload never links it.
-`golang.org/x/sys/windows` manages the job that contains each shell condition on Windows.
+`golang.org/x/sys` provides Linux cgroup filesystem checks and Windows job management.
 
 ## Licence
 

@@ -26,9 +26,24 @@ type Shell struct {
 	Timeout time.Duration
 }
 
+// CgroupShell runs each trusted condition in a new Linux cgroup v2 child.
+// It returns an error without running the script if isolation is unavailable.
+type CgroupShell struct {
+	// Parent is the absolute path of a writable, delegated cgroup v2 directory.
+	Parent string
+	// Shell configures the interpreter, environment and timeout.
+	Shell Shell
+}
+
 // Evaluate returns true for exit status zero, false for one and an error
 // otherwise. Script output is discarded.
 func (s Shell) Evaluate(ctx context.Context, script, dir string) (bool, error) {
+	ctx, cmd, cancel := s.prepare(ctx, script, dir)
+	defer cancel()
+	return shellResult(ctx, runShell(cmd))
+}
+
+func (s Shell) prepare(ctx context.Context, script, dir string) (context.Context, *exec.Cmd, context.CancelFunc) {
 	path := s.Path
 	if path == emptyPath {
 		path = defaultShellPath
@@ -38,11 +53,13 @@ func (s Shell) Evaluate(ctx context.Context, script, dir string) (bool, error) {
 		timeout = DefaultShellTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, path, shellCommandFlag, script)
 	cmd.Dir = dir
 	cmd.Env = s.Env
-	err := runShell(cmd)
+	return ctx, cmd, cancel
+}
+
+func shellResult(ctx context.Context, err error) (bool, error) {
 	if ctx.Err() != nil {
 		return referenceAbsent, ctx.Err()
 	}
