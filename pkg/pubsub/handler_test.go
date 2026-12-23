@@ -135,3 +135,23 @@ func TestEndToEndReplaceClosures(t *testing.T) {
 		t.Fatal("inactive registration was reused")
 	}
 }
+
+func TestEndToEndPoolReceiverReuse(t *testing.T) {
+	testPools(t, func(t *testing.T, pool pubsub.Poolx) {
+		ctx := t.Context()
+		before, after := &recorder{result: ctx}, &recorder{result: ctx}
+		for _, key := range []any{1, "one", [1]int{1}} {
+			if !pool.Subscribe(key, before) || !pool.Unsubscribe(key, before) || !pool.Subscribe(key, after) || pool.Unsubscribe(key, before) {
+				t.Fatalf("stale registration for %v", key)
+			}
+		}
+		for _, key := range []any{1, "one", [1]int{1}} {
+			if got, err := pool.Trigger(ctx, key); got != ctx || err != nil {
+				t.Fatalf("trigger returned %v, %v", got, err)
+			}
+		}
+		if before.calls != 0 || after.calls != 3 {
+			t.Fatalf("old receiver called %d times, replacement called %d", before.calls, after.calls)
+		}
+	})
+}

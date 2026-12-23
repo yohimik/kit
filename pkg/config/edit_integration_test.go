@@ -1,0 +1,264 @@
+package config
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestEndToEndNumericYAMLReferenceOwner(t *testing.T) {
+	dir := t.TempDir()
+	root := writeFile(t, fileFixture{dir: dir, name: "app.yaml", body: "areas:\n  42: {$ref: area.yaml}\n"})
+	target := writeFile(t, fileFixture{dir: dir, name: "area.yaml", body: "path: old\n"})
+	before, _, err := loadApp(t, root, nil)
+	if err != nil || !slices.Equal(before.Areas["42"].Path, []string{"old"}) {
+		t.Fatalf("load returned %+v, %v", before, err)
+	}
+	owner, keys, err := resolveEdit(t, root, []string{"areas", "42", "path"})
+	if err != nil || owner != target || !slices.Equal(keys, []string{"path"}) {
+		t.Fatalf("owner %q %q, error %v", owner, keys, err)
+	}
+	if err := applyEdits(t, owner, Edit{KeyPath: keys, Value: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := loadApp(t, root, nil)
+	if err != nil || !slices.Equal(after.Areas["42"].Path, []string{"new"}) {
+		t.Fatalf("reload returned %+v, %v", after, err)
+	}
+}
+
+func TestEndToEndEditNormalizedYAMLKey(t *testing.T) {
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "workers.yaml", body: "areas:\n  0x2a:\n    path: old\n"})
+	owner, keys, err := resolveEdit(t, path, []string{"areas", "42", "path"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyEdits(t, owner, Edit{KeyPath: keys, Value: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := loadApp(t, path, nil)
+	if err != nil || !slices.Equal(after.Areas["42"].Path, []string{"new"}) {
+		t.Fatalf("reload returned %+v, %v", after, err)
+	}
+}
+
+func TestEndToEndInsertLiteralYAMLKeys(t *testing.T) {
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "settings.yaml", body: "name: app\n"})
+	if err := applyEdits(t, path, Edit{KeyPath: []string{"0x2a"}, Value: "text"}, Edit{KeyPath: []string{"null"}, Value: "present"}); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := readTree(t, path)
+	if err != nil || tree.Root["0x2a"] != "text" || tree.Root["null"] != "present" {
+		t.Fatalf("literal keys changed: %v, %v", tree, err)
+	}
+}
+
+func TestEndToEndEditBatchRoundTrip(t *testing.T) {
+	for _, format := range []string{"json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			rec := newRecorder(LevelTrace)
+			ctx := WithLogger(t.Context(), rec)
+			path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app." + format, body: "{}\n"})
+			edits := []Edit{
+				{KeyPath: []string{"name"}, Value: "app"},
+				{KeyPath: []string{"flow"}, Value: map[string]any{"build": []string{"old"}}},
+				{KeyPath: []string{"flow", "build"}, Value: []string{"new"}},
+				{KeyPath: []string{"tags"}, Value: []string(nil)},
+			}
+			batch, err := PrepareEdits(ctx, path, edits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			event, ok := rec.first(EventEditPrepared)
+			if !ok || !event.fields["changed"].Flag() || event.fields["changed"].Value() != true || event.fields["edits"].Number() != int64(len(edits)) || readBack(t, path) != "{}\n" {
+				t.Fatalf("invalid preview %+v", event)
+			}
+			if err := batch.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			committed, ok := rec.first(EventEditCommitted)
+			if !ok || committed.level.String() != "info" || committed.fields["backup"].Text() != path+BackupSuffix || readBack(t, path+BackupSuffix) != "{}\n" {
+				t.Fatalf("incorrect backup event: %+v", committed)
+			}
+			cfg, _, err := loadApp(t, path, nil)
+			if err != nil || cfg.Name != "app" || cfg.Flow == nil || !slices.Equal(cfg.Flow.Build, []string{"new"}) || cfg.Tags == nil || len(cfg.Tags) != 0 {
+				t.Fatalf("reload: %+v, %v", cfg, err)
+			}
+			if err := ApplyEdits(ctx, path, edits[:1]); err != nil || readBack(t, path+BackupSuffix) != "{}\n" {
+				t.Fatalf("no-op replaced the backup: %v", err)
+			}
+		})
+	}
+}
+
+func TestEndToEndReplaceReferencedDocument(t *testing.T) {
+	for _, name := range []string{"tags.yaml", "tags.json"} {
+		dir := t.TempDir()
+		path := writeFile(t, fileFixture{dir: dir, name: "app.yaml", body: "tags: {$ref: " + name + "}\n"})
+		target := writeFile(t, fileFixture{dir: dir, name: name, body: "[1,2]\n"})
+		owner, keys, err := resolveEdit(t, path, []string{"tags"})
+		if err != nil || owner != target || len(keys) != 0 {
+			t.Fatalf("list owner: %q, %q, %v", owner, keys, err)
+		}
+		if err := applyEdits(t, owner, Edit{KeyPath: keys, Value: []string{"stable"}}); err != nil {
+			t.Fatal(err)
+		}
+		cfg, _, err := loadApp(t, path, nil)
+		if err != nil || !slices.Equal(cfg.Tags, []string{"stable"}) || readBack(t, target+BackupSuffix) != "[1,2]\n" {
+			t.Fatalf("list replacement: %+v, %v", cfg, err)
+		}
+	}
+}
+
+func TestEndToEndRejectedEditPreservesFiles(t *testing.T) {
+	bad := make(chan int)
+	for _, tc := range []struct {
+		name, body string
+		keys       []string
+		value      any
+	}{
+		{"malformed.json", `{"name":"old",}`, []string{"name"}, "new"},
+		{"array.json", "[]", []string{"name"}, "new"},
+		{"array.yaml", "[]", []string{"name"}, "new"},
+		{"multiple.yaml", "name: old\n---\nname: retained\n", []string{"name"}, "new"},
+		{"invalid.yaml", "name: [", []string{"name"}, "new"},
+		{"tail.yaml", "name: old\n---\nname: [", []string{"name"}, "new"},
+		{"unknown.ini", "name=old", []string{"name"}, "new"},
+		{"whole.yaml", "name: old", nil, bad},
+		{"whole.json", "{}", nil, bad},
+		{"value.yaml", "name: old", []string{"name"}, bad},
+		{"value.json", "{}", []string{"name"}, bad},
+		{"alias.yaml", "flow: {build: &steps [one]}\nshell: *steps\n", []string{"flow"}, "invalid"},
+		{"scalar.yaml", "flow: 1", []string{"flow", "build"}, "new"},
+		{"scalar.json", `{"flow":1}`, []string{"flow", "build"}, "new"},
+		{"missing.yaml", "flow: {}", []string{"flow", "build"}, "new"},
+		{"missing.json", `{"flow":{}}`, []string{"flow", "build"}, "new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeFile(t, fileFixture{dir: dir, name: tc.name, body: tc.body})
+			backup := writeFile(t, fileFixture{dir: dir, name: tc.name + BackupSuffix, body: "previous"})
+			err := applyEdits(t, path, Edit{KeyPath: tc.keys, Value: tc.value})
+			if err == nil || !strings.Contains(err.Error(), path) || readBack(t, path) != tc.body || readBack(t, backup) != "previous" {
+				t.Fatalf("edit changed input or backup, error %v", err)
+			}
+		})
+	}
+}
+
+func TestEndToEndTOMLEditFallback(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "app.toml", body: "[flow]\nbuild=['old']\n"})
+	keys := []string{"flow", "build"}
+	value := []string{"test", "compile"}
+	if err := applyEdits(t, path, Edit{KeyPath: keys, Value: value}); !errors.Is(err, ErrTOMLEdit) {
+		t.Fatalf("TOML edit: %v", err)
+	}
+	snippet, err := RenderKeyTOML(keys, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := writeFile(t, fileFixture{dir: dir, name: "preview.toml", body: snippet})
+	cfg, _, err := loadApp(t, preview, nil)
+	if err != nil || cfg.Flow == nil || !slices.Equal(cfg.Flow.Build, value) {
+		t.Fatalf("unusable suggestion %q: %v", snippet, err)
+	}
+}
+
+type cancelingValue struct{ cancel context.CancelFunc }
+
+func (v cancelingValue) MarshalJSON() ([]byte, error) {
+	v.cancel()
+	return []byte(`"canceled"`), nil
+}
+
+func TestEndToEndCanceledEditBatch(t *testing.T) {
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: "{}"})
+	for _, stage := range []string{"before", "between", "after"} {
+		ctx, cancel := context.WithCancel(t.Context())
+		edits := []Edit{{KeyPath: []string{"name"}, Value: cancelingValue{cancel}}}
+		switch stage {
+		case "before":
+			cancel()
+		case "between":
+			edits = append(edits, Edit{KeyPath: []string{"tags"}, Value: []string{"new"}})
+		}
+		err := ApplyEdits(ctx, path, edits)
+		cancel()
+		if !errors.Is(err, context.Canceled) || readBack(t, path) != "{}" {
+			t.Fatalf("canceled %s: %v", stage, err)
+		}
+		if _, err := os.Stat(path + BackupSuffix); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("backup on cancellation: %v", err)
+		}
+	}
+}
+
+func TestEndToEndEditSourceFailures(t *testing.T) {
+	dir := t.TempDir()
+	l := NewLoader(Options{MaxRefDepth: 1})
+	missing := filepath.Join(dir, "missing.yaml")
+	if err := applyEdits(t, missing); err != nil {
+		t.Fatalf("empty batch: %v", err)
+	}
+	if err := applyEdits(t, missing, Edit{Value: "bad"}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file: %v", err)
+	}
+	for _, tc := range []struct{ body, diagnostic string }{
+		{"name: {$ref: missing.yaml}", "missing.yaml"},
+		{"name: {$ref: false}", "$ref"},
+		{"name: {$ref: app.yaml}", "cycle"},
+	} {
+		path := writeFile(t, fileFixture{dir: dir, name: "app.yaml", body: tc.body})
+		owner, keys, err := l.ResolveEdit(t.Context(), path, []string{"name"})
+		if err == nil || owner != "" || keys != nil || !strings.Contains(err.Error(), tc.diagnostic) {
+			t.Errorf("resolved %s to %q %v, %v", tc.body, owner, keys, err)
+		}
+	}
+}
+
+func TestEndToEndEditChainSafety(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "app.yaml", body: "flow: {$ref: nested/flow.json}\n"})
+	writeFile(t, fileFixture{dir: dir, name: "nested/flow.json", body: `{"build":{"$ref":"../app.yaml"}}`})
+	for _, tc := range []struct {
+		limit int
+		cause error
+	}{{DefaultMaxRefDepth, ErrRefCycle}, {-1, ErrRefDepth}} {
+		l := NewLoader(Options{MaxRefDepth: tc.limit})
+		_, readErr := l.ReadTree(t.Context(), path)
+		owner, keys, editErr := l.ResolveEdit(t.Context(), path, []string{"flow", "build"})
+		if owner != "" || keys != nil || !errors.Is(editErr, tc.cause) || !errors.Is(readErr, tc.cause) || editErr.Error() != readErr.Error() {
+			t.Fatalf("read returned %v, edit resolved to %q %q, %v", readErr, owner, keys, editErr)
+		}
+	}
+	writeFile(t, fileFixture{dir: dir, name: "nested/flow.json", body: `{"build":{"$ref":"tasks.yaml"}}`})
+	target := writeFile(t, fileFixture{dir: dir, name: "nested/tasks.yaml", body: "[test]\n"})
+	l := NewLoader(Options{MaxRefDepth: 1})
+	if owner, keys, err := l.ResolveEdit(t.Context(), path, []string{"flow", "build"}); !errors.Is(err, ErrRefDepth) || owner != "" || keys != nil {
+		t.Fatalf("depth limit ignored: %q, %q, %v", owner, keys, err)
+	}
+	l = NewLoader(Options{MaxRefDepth: 2})
+	if owner, keys, err := l.ResolveEdit(t.Context(), path, []string{"flow", "build"}); err != nil || owner != target || len(keys) != 0 {
+		t.Fatalf("at depth limit: %q, %q, %v", owner, keys, err)
+	}
+}
+
+func TestEndToEndAmbiguousNumericOwner(t *testing.T) {
+	dir := t.TempDir()
+	root := writeFile(t, fileFixture{dir: dir, name: "app.yaml", body: "areas:\n  0x2a: {$ref: first.yaml}\n  '42': {$ref: second.yaml}\n"})
+	for _, name := range []string{"first.yaml", "second.yaml"} {
+		writeFile(t, fileFixture{dir: dir, name: name, body: "path: app\n"})
+	}
+	keys := []string{"areas", "42", "path"}
+	if target, _, err := resolveEdit(t, root, keys); !errors.Is(err, ErrFoldCollision) {
+		t.Errorf("ambiguous owner resolved to %q, %v", target, err)
+	}
+	if err := applyEdits(t, root, Edit{KeyPath: keys, Value: "new"}); !errors.Is(err, ErrFoldCollision) {
+		t.Errorf("ambiguous edit returned %v", err)
+	}
+}

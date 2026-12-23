@@ -2,6 +2,7 @@ package flags_test
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -76,4 +77,20 @@ func TestEndToEndConcurrentParseIsolation(t *testing.T) {
 		})
 	}
 	readers.Wait()
+}
+
+func TestEndToEndRejectedArgumentsAndRetry(t *testing.T) {
+	var parser flags.Setx = flags.Set{"target": {}, "jobs": {Kind: flags.Int}, "force": {Kind: flags.Bool}}
+	for _, bad := range []string{"-f", "--token=private", "--jobs=private", "--force=private", "--target"} {
+		args := []string{"--target=old", "--force", bad, "--", "deploy"}
+		values, rest, err := parser.Parse(args)
+		if err == nil || values != nil || rest != nil || strings.Contains(err.Error(), "private") {
+			t.Fatalf("rejected invocation returned %v, %q, %v", values, rest, err)
+		}
+		args[2] = "--jobs=0"
+		values, rest, err = parser.Parse(args)
+		if err != nil || len(values) != 3 || values["jobs"] != 0 || values["target"] != "old" || values["force"] != true || !slices.Equal(rest, []string{"deploy"}) {
+			t.Fatalf("corrected invocation returned %v, %q, %v", values, rest, err)
+		}
+	}
 }

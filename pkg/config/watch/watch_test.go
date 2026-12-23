@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -441,7 +442,7 @@ func TestStartRequiresLoader(t *testing.T) {
 	}
 }
 
-func TestCloseCancelsBlockedReload(t *testing.T) {
+func TestEndToEndCloseCancelsBlockedReload(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	writeFile(t, path, "name: initial")
@@ -451,7 +452,7 @@ func TestCloseCancelsBlockedReload(t *testing.T) {
 		Load: func(ctx context.Context) (appConfig, []string, error) {
 			if isFirstLoad {
 				isFirstLoad = false
-				return appConfig{Name: "initial"}, []string{path}, nil
+				return loader(path)(ctx)
 			}
 			close(started)
 			<-ctx.Done()
@@ -475,6 +476,9 @@ func TestCloseCancelsBlockedReload(t *testing.T) {
 		}
 	case <-time.After(shutdownTimeout):
 		t.Fatal("Close did not cancel the in-flight reload")
+	}
+	if w.Value().Name != "initial" || !slices.Equal(w.Files(), []string{path}) {
+		t.Fatalf("interrupted reload changed the snapshot: %+v, %v", w.Value(), w.Files())
 	}
 }
 
@@ -592,7 +596,9 @@ func TestEndToEndFilelessWatcher(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var loader config.SettingsReaderx = config.NewLoader(config.Options{})
+	rec := &recorder{}
 	w, err := Start(ctx, Options[map[string]any]{
+		Logger: rec,
 		Load: func(ctx context.Context) (map[string]any, []string, error) {
 			return loader.ReadSettings(ctx, "", config.Sources{Flags: config.Overrides{"name": "from-flag"}})
 		},
@@ -612,6 +618,9 @@ func TestEndToEndFilelessWatcher(t *testing.T) {
 	}
 	if err := source.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if !rec.isRecorded(config.EventWatchStarted) || !rec.isRecorded(config.EventWatchStopped) {
+		t.Fatalf("missing fileless lifecycle events: %v", rec.events())
 	}
 }
 
@@ -678,14 +687,28 @@ func TestEndToEndClosedWatchBackend(t *testing.T) {
 	}
 }
 
-func TestCanceledReloadSkipsSource(t *testing.T) {
+func TestEndToEndCanceledReloadSkipsSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.json")
+	writeFile(t, path, `{"name":"initial"}`)
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var loads atomic.Int32
+	w := start(ctx, t, Options[appConfig]{
+		Load: func(ctx context.Context) (appConfig, []string, error) {
+			loads.Add(1)
+			return loader(path)(ctx)
+		},
+	})
 	cancel()
-	w := Watcher[appConfig]{opts: Options[appConfig]{Load: func(context.Context) (appConfig, []string, error) {
-		t.Fatal("called load after cancellation")
-		return appConfig{}, nil, nil
-	}}}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, `{"name":"late"}`)
+	// Simulate a debounce timer selected concurrently with cancellation.
 	w.reload(ctx)
+	if loads.Load() != 1 || w.Value().Name != "initial" {
+		t.Fatalf("late event reloaded the canceled source: %d loads, %+v", loads.Load(), w.Value())
+	}
 }
 
 func TestEndToEndReloadWithoutFilesReleasesWorkers(t *testing.T) {
@@ -715,5 +738,66 @@ func TestEndToEndReloadWithoutFilesReleasesWorkers(t *testing.T) {
 	}
 	if err := w.Close(); err != nil || w.Value().Name != "flags" || w.opts.Load != nil || w.opts.OnUpdate != nil {
 		t.Fatalf("close lost the last value: %+v, %v", w.Value(), err)
+	}
+}
+
+func TestEndToEndWatchStartupFailures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.yaml")
+	writeFile(t, path, "name: [")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	check := func(ctx context.Context, opts Options[appConfig], cause error) {
+		t.Helper()
+		w, err := Start(ctx, opts)
+		if w != nil {
+			t.Fatalf("started an invalid watcher, close returned %v", w.Close())
+		}
+		if err == nil || (cause != nil && !errors.Is(err, cause)) {
+			t.Fatalf("start returned %v, expected failure with %v", err, cause)
+		}
+	}
+	check(ctx, Options[appConfig]{}, nil)
+	check(ctx, Options[appConfig]{Load: loader(path)}, nil)
+
+	writeFile(t, path, "name: ok")
+	check(ctx, Options[appConfig]{Load: func(ctx context.Context) (appConfig, []string, error) {
+		value, files, err := loader(path)(ctx)
+		cancel()
+		return value, files, err
+	}}, context.Canceled)
+	check(ctx, Options[appConfig]{Load: func(context.Context) (appConfig, []string, error) {
+		t.Fatal("canceled watcher started a load")
+		return appConfig{}, nil, nil
+	}}, context.Canceled)
+}
+
+func TestEndToEndImmediateWatchSwitch(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	old := filepath.Join(dir, "old", "name.json")
+	next := filepath.Join(dir, "new", "name.json")
+	writeFile(t, old, `"old"`)
+	writeFile(t, next, `"replacement"`)
+	writeFile(t, path, `{"name":{"$ref":"old/name.json"}}`)
+	seen := newUpdates()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := start(ctx, t, Options[appConfig]{
+		Debounce: -1, Load: loader(path), OnUpdate: seen.on, Logger: &recorder{},
+	})
+	writeFile(t, filepath.Join(dir, "unrelated.json"), "{}")
+	replaceFile(t, path, `{"name":{"$ref":"new/name.json"}}`)
+	if got := seen.next(t); got.Name != "replacement" || !slices.Equal(w.Files(), []string{path, next}) {
+		t.Fatalf("wrong reload: %+v from %v", got, w.Files())
+	}
+	cancel()
+	select {
+	case <-w.Done():
+	case <-time.After(shutdownTimeout):
+		t.Fatal("cancellation did not stop the watcher")
+	}
+	if got := w.Value().Name; got != "replacement" {
+		t.Fatalf("lost last value %q", got)
 	}
 }

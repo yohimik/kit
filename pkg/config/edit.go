@@ -21,7 +21,6 @@ const (
 	staleEditErrorFormat      = "%s: configuration contents or permissions changed since the edit was prepared"
 	backupErrorFormat         = "saving backup: %s could not be replaced: %w"
 	keyDepthStep              = 1
-	editDepthErrorFormat      = "$ref nesting is more than %d files deep at %s"
 	composedEditErrorFormat   = "%w; write %s beside the %s, or leave the %s as the whole value"
 	mergedEditErrorFormat     = "%w; write %s beside the %s, or point the %s at a single file"
 	objectPathErrorFormat     = "%s: %s is not an object"
@@ -55,6 +54,7 @@ const (
 	defaultJSONIndent         = "  "
 	yamlRootErrorMessage      = "top level is not a mapping"
 	yamlMappingErrorFormat    = "key %q is not a mapping"
+	yamlStringTag             = "!!str"
 	yamlValueOffset           = 1
 	yamlPairSize              = 2
 	missingYAMLIndex          = -1
@@ -189,37 +189,38 @@ func RenderKeyTOML(keyPath []string, value any) (string, error) {
 }
 
 // ResolveEdit follows references to the file and key path that own an edit. Ambiguous merged
-// values return an error.
+// values, cycles and references beyond the configured depth return an error.
 func (l *Loader) ResolveEdit(ctx context.Context, path string, keyPath []string) (string, []string, error) {
 	l = l.loader()
-	return l.resolveEdit(ctx, editLocation{path: path, keyPath: keyPath})
+	resolver := refResolver{loader: l, log: l.logger(ctx)}
+	return resolver.resolveEdit(ctx, editLocation{path: path, keyPath: keyPath})
 }
 
 type editLocation struct {
-	path     string
-	keyPath  []string
-	followed int
+	path    string
+	keyPath []string
 }
 
-func (l *Loader) resolveEdit(ctx context.Context, location editLocation) (string, []string, error) {
-	path, keyPath, followed := location.path, location.keyPath, location.followed
-	if followed > rootDepth && followed > l.opts.MaxRefDepth {
-		return emptyPath, nil, fmt.Errorf(editDepthErrorFormat, l.opts.MaxRefDepth, path)
-	}
-	doc, err := l.decodeFile(ctx, l.logger(ctx), path)
+func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (string, []string, error) {
+	l := r.loader
+	path, keyPath := location.path, location.keyPath
+	doc, err := l.decodeFile(ctx, r.log, path)
 	if err != nil {
 		return emptyPath, nil, &FileError{Path: path, Err: err}
 	}
-	node, ok := doc.(map[string]any)
-	if !ok {
-		return path, keyPath, nil
-	}
 	for depth := rootDepth; ; depth++ {
+		rest := keyPath[depth:]
+		node, err := l.editObject(doc, rest)
+		if err != nil {
+			return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
+		}
+		if node == nil {
+			return path, keyPath, nil
+		}
 		targets, isRef, err := l.readRefTargets(node)
 		if err != nil {
 			return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
 		}
-		rest := keyPath[depth:]
 		var value any
 		var isLocal bool
 		if len(rest) != noEntries {
@@ -235,20 +236,37 @@ func (l *Loader) resolveEdit(ctx context.Context, location editLocation) (string
 			if len(targets) > singleTargetCount {
 				return emptyPath, nil, l.editConflict(location, depth, ErrMultiRefEdit)
 			}
-			return l.resolveEdit(ctx, editLocation{
-				path:     resolveReferencePath(targets[firstIndex], path),
-				keyPath:  rest,
-				followed: followed + referenceDepthStep,
-			})
+			target := resolveReferencePath(targets[firstIndex], path)
+			if err := r.pushReference(path, editKeyPath(keyPath[:depth]), target); err != nil {
+				return emptyPath, nil, err
+			}
+			return r.resolveEdit(ctx, editLocation{path: target, keyPath: rest})
 		}
 		if len(rest) == noEntries {
 			return path, keyPath, nil
 		}
-		node, ok = value.(map[string]any)
-		if !ok {
-			return path, keyPath, nil
-		}
+		doc = value
 	}
+}
+
+// Numeric YAML keys can have the same decoded name as a string key.
+// Detect that ambiguity before a map assignment can discard an owner.
+func (l *Loader) editObject(value any, rest []string) (map[string]any, error) {
+	mapping, ok := value.(map[any]any)
+	if !ok {
+		node, _ := value.(map[string]any)
+		return node, nil
+	}
+	node := make(map[string]any, len(mapping))
+	for raw, child := range mapping {
+		name := WeakScalarString(raw)
+		isTarget := len(rest) != noEntries && strings.EqualFold(name, rest[firstIndex])
+		if _, exists := node[name]; exists && (name == l.opts.RefKey || isTarget) {
+			return nil, fmt.Errorf(ambiguousEditErrorFormat, name, ErrFoldCollision)
+		}
+		node[name] = child
+	}
+	return node, nil
 }
 
 // A case-insensitive edit must have exactly one owner before following a
@@ -547,7 +565,8 @@ func replaceValueYAML(content []byte, keyPath []string, value any) ([]byte, erro
 			if len(keyPath) != topLevelKeyDepth {
 				return nil, fmt.Errorf(missingKeyErrorFormat, strings.Join(keyPath, DefaultKeyDelim))
 			}
-			keyNode := &yaml.Node{Kind: yaml.ScalarNode, Value: key}
+			keyNode := new(yaml.Node)
+			keyNode.SetString(key)
 			node.Content = append(node.Content, keyNode, &rendered)
 			break
 		}
@@ -579,12 +598,25 @@ func replaceValueYAML(content []byte, keyPath []string, value any) ([]byte, erro
 func findYAMLValueIndex(node *yaml.Node, key string) (int, error) {
 	index := missingYAMLIndex
 	for i := firstIndex; i+yamlValueOffset < len(node.Content); i += yamlPairSize {
-		if strings.EqualFold(node.Content[i].Value, key) {
-			if index != missingYAMLIndex {
-				return missingYAMLIndex, fmt.Errorf(ambiguousEditErrorFormat, key, ErrFoldCollision)
+		field := node.Content[i]
+		if !strings.EqualFold(field.Value, key) {
+			// A numeric key such as 0x2a loads as "42". Accept that name
+			// as well as the original spelling, keeping the key node intact.
+			if field.ShortTag() == yamlStringTag {
+				continue
 			}
-			index = i + yamlValueOffset
+			var decoded any
+			if err := field.Decode(&decoded); err != nil {
+				return missingYAMLIndex, err
+			}
+			if !strings.EqualFold(WeakScalarString(decoded), key) {
+				continue
+			}
 		}
+		if index != missingYAMLIndex {
+			return missingYAMLIndex, fmt.Errorf(ambiguousEditErrorFormat, key, ErrFoldCollision)
+		}
+		index = i + yamlValueOffset
 	}
 	return index, nil
 }

@@ -275,9 +275,9 @@ func missingOverrideTargetError(targets []string, base any) error {
 
 func (r *refResolver) follow(ctx context.Context, target, file, label string) (any, error) {
 	path := resolveReferencePath(target, file)
-	r.chain = append(r.chain, refFrame{file: file, id: normalizePath(file), key: formatObjectPath(label)})
+	err := r.pushReference(file, label, path)
 	defer func() { r.chain = r.chain[:len(r.chain)-referenceDepthStep] }()
-	if err := r.checkChain(path); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	if r.log.Enabled(LevelTrace) {
@@ -303,7 +303,8 @@ func (r *refResolver) follow(ctx context.Context, target, file, label string) (a
 	return doc, nil
 }
 
-func (r *refResolver) checkChain(target string) error {
+func (r *refResolver) pushReference(file, label, target string) error {
+	r.chain = append(r.chain, refFrame{file: file, id: normalizePath(file), key: formatObjectPath(label)})
 	id := normalizePath(target)
 	for _, frame := range r.chain {
 		if frame.id == id {

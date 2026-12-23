@@ -235,7 +235,11 @@ symlink, but an edit refuses a symlinked target before saving a backup; callers 
 reads and writes regular files only: a named pipe, a device or a directory at the path is refused by its type before it
 is opened, when the edit is prepared and again when it is committed, and a file larger than 16 MiB is refused.
 
-`ResolveEdit` follows references at the document root and inside local overrides.
+`ResolveEdit` follows references at the document root and inside local overrides. It returns
+`ErrRefCycle` if the path loops and `ErrRefDepth` if it exceeds `MaxRefDepth`.
+For YAML, use the key names returned by `ReadTree`. For example, an edit to `"42"` updates a key
+written as `0x2a` and keeps its spelling. New top-level keys such as `"null"` stay strings.
+
 When editing one key, malformed JSON and multi-document YAML are refused. Each segment of the edit path
 must have at most one case-insensitive match. If several keys match, the writer returns `ErrFoldCollision`
 before writing a backup or changing the file. The 16 MiB limit applies to both the input and the rendered result.
