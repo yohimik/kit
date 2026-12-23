@@ -9,13 +9,13 @@ import (
 func BenchmarkService(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		s := service.New("worker")
+		s := service.New(service.Options{Name: "worker"})
 		s.Stop()
 	}
 }
 
 func BenchmarkContextName(b *testing.B) {
-	s := service.New("worker")
+	s := service.New(service.Options{Name: "worker"})
 	defer s.Stop()
 	b.ReportAllocs()
 	for b.Loop() {

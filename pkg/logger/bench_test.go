@@ -27,3 +27,24 @@ func BenchmarkDisabled(b *testing.B) {
 		log.Debug("disabled")
 	}
 }
+
+func BenchmarkBatch(b *testing.B) {
+	for _, test := range []struct {
+		name string
+		size int
+	}{
+		{"Immediate", 0}, {"Batch64", 64},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			log := newLogger(b, logger.Config{Output: io.Discard, BatchSize: test.size})
+			fields := []logger.Field{logger.Int("status", 200)}
+			b.ReportAllocs()
+			for b.Loop() {
+				log.Info("done", fields...)
+			}
+			if err := log.Flush(); err != nil {
+				b.Fatal(err)
+			}
+		})
+	}
+}

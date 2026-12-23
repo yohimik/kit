@@ -23,24 +23,63 @@ func (w *Worker) Run(jobs <-chan string) {
 }
 ```
 
-`service.New("worker")` starts with a background context. Call `Stop` when finished.
-Use `NewWithContext` to inherit a parent lifetime and supply dependencies.
+`service.New(service.Options{Name: "worker"})` starts with a background context.
+Use `NewWithContext(ctx, opts)` to inherit a parent lifetime. Both constructors take the name in `Options.Name`.
+Accept `service.Servicex` when a caller only needs `Load() error` and `Stop()`.
+
+## Load settings and start a worker
+
+Call `Load` before handing the service context or logger to workers. The following worker reads a file,
+applies explicit environment bindings and creates a named logger. The application owns the signal listener.
 
 ```go
-log, err := logger.New(logger.Config{Level: logger.LevelDebug})
-if err != nil {
-    return err
-}
 shutdown := graceful.Subscribe(ctx)
 defer shutdown.Close()
 
-worker := &Worker{Service: service.NewWithContext(ctx, "queue", service.Options{
-    Logger:   log,
-    Graceful: shutdown,
+worker := &Worker{Service: service.NewWithContext(ctx, service.Options{
+    Name:       "queue",
+    Graceful:   shutdown,
+    ConfigPath: "worker.json",
+    Sources: config.Sources{
+        Environment: config.EnvBinding{
+            Prefix: "APP_",
+            Keys:   []string{"logger.level", "logger.batchSize", "server.port"},
+        },
+    },
+    LogConfig: logger.Config{Output: os.Stdout},
 })}
 defer worker.Stop()
+if err := worker.Load(); err != nil {
+    return err
+}
 worker.Run(jobs)
 ```
+
+A `worker.json` file can contain both logger settings and application settings.
+
+```json
+{
+    "logger": {"level": "debug", "format": "json", "batchSize": 64, "flushInterval": "250ms"},
+    "server": {"port": 8080}
+}
+```
+
+- An empty `ConfigPath` skips the file. `Sources.Environment` selects which variables to read.
+  For this example, `APP_LOGGER_LEVEL=warn` replaces the file's level.
+  Put parsed overrides in `Sources.Flags` to give them highest priority.
+- `Settings()` returns a copy of the merged settings. `Files()` lists the files read, including references.
+  Both return nil before a successful load. Concurrent calls share a successful load. A failed load can be retried.
+- Without an injected logger, `Load` applies the `logger` section to `LogConfig`. Use a lower-case level,
+  a `json` or `text` format, a nonnegative event count and a duration such as `250ms`.
+  Unset fields keep the program defaults. The service clock supplies timestamps unless `LogConfig.Now` is set.
+- An explicit `Options.Logger` takes precedence over an inherited logger. Either one keeps its own configuration
+  and is available before `Load`. Otherwise the service starts silent. Contexts obtained before `Load` retain their original logger.
+- If the file, environment or logger settings are invalid, `Load` returns the cause. It reports `service.load.failed`
+  through the named logger or a temporary logger using the application's output and hooks.
+  The event includes the path and a safe reason. It omits raw settings and parser errors.
+  Explicitly disabled logging and ordinary cancellation stay quiet.
+
+See the [startup tests](load_test.go) for override order, retries and shutdown during a load.
 
 ## Share dependencies
 
@@ -48,18 +87,18 @@ Each method returns the dependency passed in the corresponding `Options` field o
 
 | Method | Default |
 | --- | --- |
-| `Clock()` | A [system clock](../clock). Pass the same clock's `Now` to `logger.Config` to control timestamps in tests. |
+| `Clock()` | A [system clock](../clock). |
 | `Config()` | A [configuration loader](../config) with the standard parsers. |
 | `Flags()` | An empty [flag set](../flags). |
-| `Events()` | A private [dynamic event pool](../pubsub) created on first use. |
-| `Logger()` | A child of the [context logger](../logger), silent if absent. An explicit logger takes precedence. |
+| `Events()` | A private [dynamic event pool](../pubsub). |
+| `Logger()` | A child of the [context logger](../logger) or the logger created by `Load`. |
 | `Graceful()` | No signal listener. Pass a shared [subscription](../graceful) to stop on soft shutdown. |
 
 `Name()` returns the supplied string. `service.GetName(ctx)` retrieves it from the service context and returns an empty string
 when absent. `logger.GetLogger(ctx)` retrieves the child logger. The child adds a `service` field and leaves its parent unchanged.
 
 Pass the service context to the loader to include the service name on configuration events. A loader's explicit logger
-still takes precedence. With no service or parent Kit logger, an existing config context logger stays in effect.
+still takes precedence. Before a service logger is installed, an existing config context logger stays in effect.
 
 ```go
 overrides, rest, err := worker.Flags().Parse(args)
@@ -74,8 +113,11 @@ See the [integration tests](integration_test.go) for a complete file load and an
 
 ## Stop work
 
-- `Stop` cancels the service context and waits for its shutdown watcher to exit. Concurrent and repeated calls are safe.
-  The embedding service must join its own workers and release resources it creates.
+- Parent cancellation and soft shutdown start a flush of pending logs. `Stop` cancels the context, joins the watcher
+  and any automatic shutdown flush, then flushes again for events written during cleanup. Concurrent and repeated calls are safe.
+  An injected logger shares its buffer with the service. Flushing leaves that logger and its writer open.
+- Join your own workers and call `Stop` after the last log entry. Check `FlushError()` for the first shutdown flush failure.
+  Keep a shutdown flush and its error callback independent of `Stop` because `Stop` waits for them.
 - Canceling a parent stops its children. Stopping one child leaves the parent and siblings running.
 - A supplied subscription adds one watcher while the service and listener are active. The first signal cancels the service.
   Closing an idle subscription only ends the watcher. Keep the listener open during cleanup to handle a second signal.

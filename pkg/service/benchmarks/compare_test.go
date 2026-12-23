@@ -12,7 +12,7 @@ const workerName = "worker"
 type nameKey struct{}
 
 func serviceContext(parent context.Context) (context.Context, func()) {
-	s := service.NewWithContext(parent, workerName, service.Options{})
+	s := service.NewWithContext(parent, service.Options{Name: workerName})
 	return s.Context(), s.Stop
 }
 

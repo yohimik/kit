@@ -4,6 +4,7 @@ package service
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/config"
@@ -18,44 +19,58 @@ const (
 	unnamedService = ""
 )
 
-// Options supplies shared dependencies. The caller retains ownership of each one.
+// Servicex is the startup and shutdown contract for an application service.
+type Servicex interface {
+	Load() error
+	Stop()
+}
+
+// Options supplies startup settings and dependencies. The caller retains
+// ownership of shared dependencies and keeps source maps and slices immutable.
 type Options struct {
-	Clock    clock.Clockx
-	Config   config.Loaderx
-	Flags    flags.Setx
-	Events   pubsub.Poolx
-	Logger   logger.Loggerx
-	Graceful graceful.Subscriptionx
+	Name       string
+	ConfigPath string
+	Sources    config.Sources
+	LogConfig  logger.Config
+	Clock      clock.Clockx
+	Config     config.Loaderx
+	Flags      flags.Setx
+	Events     pubsub.Poolx
+	Logger     logger.Loggerx
+	Graceful   graceful.Subscriptionx
 }
 
 // Service holds the lifetime and dependencies of one service. Embed *Service
 // and call Stop when finished. Dependencies shared across workers must be safe
 // for concurrent use. Do not copy a Service after first use.
 type Service struct {
-	name       string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	watchDone  <-chan struct{}
-	log        *logger.Logger
-	clock      clock.Clockx
-	config     config.Loaderx
-	flags      flags.Setx
-	events     pubsub.Poolx
-	graceful   graceful.Subscriptionx
-	eventsOnce sync.Once
+	opts      Options
+	ctx       context.Context
+	cancel    context.CancelFunc
+	watchDone <-chan struct{}
+	joinFlush func()
+	loadMu    sync.Mutex
+	flushMu   sync.Mutex
+	flushErr  error
+	state     atomic.Pointer[serviceState]
+}
+
+type serviceState struct {
+	ctx      context.Context
+	log      *logger.Logger
+	settings *config.Tree
 }
 
 type nameKey struct{}
 
-// New starts a service with a background context and default dependencies.
-func New(name string) *Service {
-	return NewWithContext(context.Background(), name, Options{})
+// New starts a service with a background context.
+func New(opts Options) *Service {
+	return NewWithContext(context.Background(), opts)
 }
 
 // NewWithContext derives a service from ctx. An explicit logger takes precedence
-// over the context logger. An optional graceful subscription cancels work on
-// soft shutdown without taking over the listener.
-func NewWithContext(ctx context.Context, name string, opts Options) *Service {
+// over the context logger. Load creates a logger when neither is supplied.
+func NewWithContext(ctx context.Context, opts Options) *Service {
 	if opts.Clock == nil {
 		opts.Clock = clock.System{}
 	}
@@ -65,12 +80,23 @@ func NewWithContext(ctx context.Context, name string, opts Options) *Service {
 	if opts.Flags == nil {
 		opts.Flags = flags.Set(nil)
 	}
-	ctx, log := newServiceContext(ctx, name, opts.Logger)
-	ctx, cancel := context.WithCancel(ctx)
-	s := &Service{
-		name: name, ctx: ctx, cancel: cancel, log: log,
-		clock: opts.Clock, config: opts.Config, flags: opts.Flags,
-		events: opts.Events, graceful: opts.Graceful,
+	if opts.Events == nil {
+		opts.Events = new(pubsub.DynamicPool)
+	}
+	if opts.Logger == nil {
+		if inherited, ok := logger.LookupLogger(ctx); ok {
+			opts.Logger = inherited
+		}
+	}
+	if opts.LogConfig.Now == nil {
+		opts.LogConfig.Now = opts.Clock.Now
+	}
+	parent := ctx
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, nameKey{}, opts.Name))
+	s := &Service{opts: opts, ctx: ctx, cancel: cancel}
+	s.state.Store(s.newState(opts.Logger, nil))
+	if opts.Graceful != nil || parent.Done() != nil {
+		s.joinFlush = s.flushOnCancel()
 	}
 	if opts.Graceful != nil {
 		s.watchDone = watchShutdown(ctx, cancel, opts.Graceful)
@@ -78,18 +104,13 @@ func NewWithContext(ctx context.Context, name string, opts Options) *Service {
 	return s
 }
 
-func newServiceContext(ctx context.Context, name string, backend logger.Loggerx) (context.Context, *logger.Logger) {
-	ctx = context.WithValue(ctx, nameKey{}, name)
-	parent, hasLogger := logger.LookupLogger(ctx)
+func (s *Service) newState(backend logger.Loggerx, settings *config.Tree) *serviceState {
+	log := logger.Wrap(backend).With(logger.Str(serviceKey, s.opts.Name))
+	ctx := logger.WithLogger(s.ctx, log)
 	if backend != nil {
-		parent = logger.Wrap(backend)
-	} else if !hasLogger {
-		log := logger.Nop()
-		return logger.WithLogger(ctx, log), log
+		ctx = config.WithLogger(ctx, configLogger{log: log})
 	}
-	log := parent.With(logger.Str(serviceKey, name))
-	ctx = config.WithLogger(ctx, configLogger{log: log})
-	return logger.WithLogger(ctx, log), log
+	return &serviceState{ctx: ctx, log: log, settings: settings}
 }
 
 // A handler registered on a shared subscription would retain stopped services
@@ -123,13 +144,49 @@ func watchShutdown(ctx context.Context, cancel context.CancelFunc, sub graceful.
 	return done
 }
 
-// Stop cancels the context and joins the shutdown watcher. Concurrent and
-// repeated calls are safe. The embedding service owns its workers.
+// Stop must join a flush already running before the caller can close the output.
+func (s *Service) flushOnCancel() func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(s.ctx, func() {
+		defer close(done)
+		s.flush()
+	})
+	return func() {
+		if stop() {
+			close(done)
+		}
+		<-done
+	}
+}
+
+func (s *Service) flush() {
+	if err := s.Logger().Flush(); err != nil {
+		s.flushMu.Lock()
+		if s.flushErr == nil {
+			s.flushErr = err
+		}
+		s.flushMu.Unlock()
+	}
+}
+
+// FlushError returns the first failure flushing logs during shutdown.
+func (s *Service) FlushError() error {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+	return s.flushErr
+}
+
+// Stop cancels work, joins the shutdown watcher and flushes pending logs.
+// Call it after cleanup to flush any events written since soft shutdown.
 func (s *Service) Stop() {
+	if s.joinFlush != nil {
+		s.joinFlush()
+	}
 	s.cancel()
 	if s.watchDone != nil {
 		<-s.watchDone
 	}
+	s.flush()
 }
 
 // GetName retrieves the service name or an empty string if none is present.
@@ -142,32 +199,25 @@ func GetName(ctx context.Context) string {
 }
 
 // Name returns the supplied name.
-func (s *Service) Name() string { return s.name }
+func (s *Service) Name() string { return s.opts.Name }
 
-// Context returns the service lifetime context with its name and logger.
-func (s *Service) Context() context.Context { return s.ctx }
+// Context returns the current service context with its name and logger.
+func (s *Service) Context() context.Context { return s.state.Load().ctx }
 
 // Logger returns the child logger carrying the service name.
-func (s *Service) Logger() *logger.Logger { return s.log }
+func (s *Service) Logger() *logger.Logger { return s.state.Load().log }
 
 // Clock returns the supplied clock or the system clock.
-func (s *Service) Clock() clock.Clockx { return s.clock }
+func (s *Service) Clock() clock.Clockx { return s.opts.Clock }
 
 // Config returns the supplied loader or a default loader.
-func (s *Service) Config() config.Loaderx { return s.config }
+func (s *Service) Config() config.Loaderx { return s.opts.Config }
 
 // Flags returns the supplied parser or an empty flag set.
-func (s *Service) Flags() flags.Setx { return s.flags }
+func (s *Service) Flags() flags.Setx { return s.opts.Flags }
 
 // Events returns the supplied pool or a private dynamic pool.
-func (s *Service) Events() pubsub.Poolx {
-	s.eventsOnce.Do(func() {
-		if s.events == nil {
-			s.events = new(pubsub.DynamicPool)
-		}
-	})
-	return s.events
-}
+func (s *Service) Events() pubsub.Poolx { return s.opts.Events }
 
 // Graceful returns the shared listener, or nil when none was supplied.
-func (s *Service) Graceful() graceful.Subscriptionx { return s.graceful }
+func (s *Service) Graceful() graceful.Subscriptionx { return s.opts.Graceful }

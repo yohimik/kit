@@ -67,6 +67,11 @@ Leave unrelated code and its comments alone.
 
 #### Interfaces and type ownership
 
+- Follow dependency inversion. Let the code that uses a dependency define the smallest interface
+  it needs. Supply implementations through constructor options. Keep third-party types and setup
+  in adapters or at the application entry point. Store the options together and fill missing
+  dependencies in the constructor, preserving explicit values and caller-owned resources.
+
 - Name behavioral interfaces with an adjective describing their capability or an `x` suffix, such as
   `Configurable` or `Loggerx`. Name implementations for their responsibility, such as `nopLogger`.
   Parameter structs follow the Go rules below.

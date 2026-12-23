@@ -22,6 +22,8 @@ const (
 	invalidFormatMessage             = "logger: format must be json or text"
 	conflictingFormatsMessage        = "logger: choose either Format or Formatter"
 	writeFailureMessage              = "logger: cannot write event"
+	invalidBatchSizeMessage          = "logger: batch size cannot be negative"
+	invalidIntervalMessage           = "logger: flush interval cannot be negative"
 )
 
 // Record contains the event and all inherited fields.
@@ -54,12 +56,22 @@ type Config struct {
 	Transform Transformx
 	Now       func() time.Time
 	OnError   func(error)
+	// BatchSize is the maximum events per write. Zero and one write immediately.
+	BatchSize int
+	// FlushInterval bounds the age of a pending batch. Zero disables the timer.
+	FlushInterval time.Duration
 }
 
 // New validates cfg and returns a logger. The caller owns the output.
 func New(cfg Config) (*Logger, error) {
 	if cfg.Level < LevelTrace || cfg.Level > LevelDisabled {
 		return nil, fmt.Errorf(invalidLevelFormat, cfg.Level)
+	}
+	if cfg.BatchSize < noEvents {
+		return nil, errors.New(invalidBatchSizeMessage)
+	}
+	if cfg.FlushInterval < noInterval {
+		return nil, errors.New(invalidIntervalMessage)
 	}
 	if cfg.Output == nil {
 		cfg.Output = os.Stderr
@@ -70,12 +82,13 @@ func New(cfg Config) (*Logger, error) {
 	if cfg.OnError == nil {
 		cfg.OnError = reportFailure
 	}
-	out := &destination{writer: checkedWriter{cfg.Output}, onError: cfg.OnError}
-	write, err := newEncoder(cfg, out)
+	r := &recorder{cfg: cfg}
+	encode, err := r.newEncoder()
 	if err != nil {
 		return nil, err
 	}
-	return Wrap(&recorder{minimum: cfg.Level, now: cfg.Now, transform: cfg.Transform, write: write}), nil
+	r.encode = encode
+	return Wrap(r), nil
 }
 
 func reportFailure(error) {
@@ -83,68 +96,44 @@ func reportFailure(error) {
 }
 
 type recorder struct {
-	minimum   Level
-	now       func() time.Time
-	transform Transformx
-	write     func(Record)
+	cfg    Config
+	encode func(Record)
+	mu     sync.Mutex
+	batch  []byte
+	count  int
+	timer  *time.Timer
 }
 
-func (r *recorder) IsEnabled(level Level) bool { return level >= r.minimum }
+func (r *recorder) IsEnabled(level Level) bool { return level >= r.cfg.Level }
 
 func (r *recorder) Log(level Level, message string, fields ...Field) {
-	record := Record{Time: r.now(), Level: level, Message: message, Fields: fields}
-	if r.transform != nil {
+	record := Record{Time: r.cfg.Now(), Level: level, Message: message, Fields: fields}
+	if r.cfg.Transform != nil {
 		record.Fields = slices.Clone(fields)
-		record = r.transform.Transform(record)
+		record = r.cfg.Transform.Transform(record)
 	}
-	r.write(record)
+	r.encode(record)
 }
 
-type destination struct {
-	mu      sync.Mutex
-	writer  checkedWriter
-	onError func(error)
-}
-
-type checkedWriter struct{ io.Writer }
-
-func (w checkedWriter) Write(line []byte) (int, error) {
-	n, err := w.Writer.Write(line)
-	if err == nil && n != len(line) {
-		return n, io.ErrShortWrite
-	}
-	return n, err
-}
-
-// Run the error hook outside the writer lock.
-func (d *destination) write(line []byte) {
-	d.mu.Lock()
-	_, err := d.writer.Write(line)
-	d.mu.Unlock()
-	if err != nil {
-		d.onError(err)
-	}
-}
-
-func newEncoder(cfg Config, out *destination) (func(Record), error) {
-	if formatter := cfg.Formatter; formatter != nil {
-		if cfg.Format != defaultFormat {
+func (r *recorder) newEncoder() (func(Record), error) {
+	if formatter := r.cfg.Formatter; formatter != nil {
+		if r.cfg.Format != defaultFormat {
 			return nil, errors.New(conflictingFormatsMessage)
 		}
 		return func(record Record) {
 			line, err := formatter.Format(record)
 			if err != nil {
-				out.onError(err)
+				r.cfg.OnError(err)
 				return
 			}
-			out.write(line)
+			r.write(line)
 		}, nil
 	}
-	switch cfg.Format {
+	switch r.cfg.Format {
 	case defaultFormat, FormatJSON:
-		return newJSONEncoder(out), nil
+		return newJSONEncoder(r), nil
 	case FormatText:
-		return newTextEncoder(out), nil
+		return newTextEncoder(r), nil
 	default:
 		return nil, errors.New(invalidFormatMessage)
 	}

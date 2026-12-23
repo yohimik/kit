@@ -30,9 +30,9 @@ func (w worker) run() error {
 }
 
 func TestEndToEndDefaults(t *testing.T) {
-	w := worker{service.New("worker")}
+	w := worker{service.New(service.Options{Name: "worker"})}
 	defer w.Stop()
-	other := service.New("")
+	other := service.New(service.Options{Name: ""})
 	defer other.Stop()
 	if w.Name() != "worker" || service.GetName(w.Context()) != "worker" || service.GetName(nil) != "" || service.GetName(t.Context()) != "" || other.Name() != "" {
 		t.Fatal("incorrect service name")
@@ -78,7 +78,7 @@ func TestEndToEndSettingsAndLogs(t *testing.T) {
 	parent := logger.WithLogger(t.Context(), log.With(logger.Str("region", "west")))
 	loader := config.NewLoader(config.Options{})
 	pool := new(pubsub.DynamicPool)
-	w := worker{service.NewWithContext(parent, "queue", service.Options{
+	w := worker{service.NewWithContext(parent, service.Options{Name: "queue",
 		Clock: source, Config: loader, Flags: flags.Set{"port": {Kind: flags.Int}}, Events: pool,
 	})}
 	defer w.Stop()
@@ -140,7 +140,7 @@ func TestEndToEndExplicitLogger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := service.NewWithContext(logger.WithLogger(t.Context(), logger.Nop()), "cache", service.Options{Logger: log})
+	s := service.NewWithContext(logger.WithLogger(t.Context(), logger.Nop()), service.Options{Name: "cache", Logger: log})
 	defer s.Stop()
 	adapter := config.GetLogger(s.Context())
 	for _, level := range []config.Level{config.LevelTrace, config.LevelDebug, config.LevelInfo, config.LevelWarn, config.LevelError, 99} {
@@ -169,9 +169,8 @@ func TestEndToEndSharedShutdown(t *testing.T) {
 		input := make(chan os.Signal, 2)
 		sub := graceful.NewSubscription(t.Context(), input)
 		defer sub.Close()
-		opts := service.Options{Graceful: sub}
-		first := service.NewWithContext(t.Context(), "first", opts)
-		second := service.NewWithContext(t.Context(), "second", opts)
+		first := service.NewWithContext(t.Context(), service.Options{Name: "first", Graceful: sub})
+		second := service.NewWithContext(t.Context(), service.Options{Name: "second", Graceful: sub})
 		defer second.Stop()
 		if first.Graceful() != sub {
 			t.Fatal("wrong listener")
@@ -197,7 +196,7 @@ func TestEndToEndSharedShutdown(t *testing.T) {
 		default:
 			t.Fatal("hard shutdown lost")
 		}
-		late := service.NewWithContext(t.Context(), "late", opts)
+		late := service.NewWithContext(t.Context(), service.Options{Name: "late", Graceful: sub})
 		defer late.Stop()
 		if late.Context().Err() != context.Canceled {
 			t.Fatal("late service missed shutdown")
@@ -212,8 +211,7 @@ func TestEndToEndCancellation(t *testing.T) {
 		defer cancel(cause)
 		sub := graceful.NewSubscription(t.Context(), nil)
 		defer sub.Close()
-		opts := service.Options{Graceful: sub}
-		s := service.NewWithContext(parent, "worker", opts)
+		s := service.NewWithContext(parent, service.Options{Name: "worker", Graceful: sub})
 		defer s.Stop()
 		sub.Close()
 		synctest.Wait()
@@ -221,7 +219,7 @@ func TestEndToEndCancellation(t *testing.T) {
 			t.Fatal("closing an idle listener stopped work")
 		}
 		cancel(cause)
-		late := service.NewWithContext(parent, "late", opts)
+		late := service.NewWithContext(parent, service.Options{Name: "late", Graceful: sub})
 		defer late.Stop()
 		for _, ctx := range []context.Context{s.Context(), late.Context()} {
 			if context.Cause(ctx) != cause {
@@ -236,7 +234,7 @@ func TestEndToEndBackToBackSignals(t *testing.T) {
 		for range 32 {
 			input := make(chan os.Signal, 2)
 			sub := graceful.NewSubscription(t.Context(), input)
-			s := service.NewWithContext(t.Context(), "worker", service.Options{Graceful: sub})
+			s := service.NewWithContext(t.Context(), service.Options{Name: "worker", Graceful: sub})
 			input <- os.Interrupt
 			input <- os.Interrupt
 			sub.Wait()
@@ -255,10 +253,10 @@ func TestEndToEndInheritedConfigLogger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parent := service.NewWithContext(t.Context(), "parent", service.Options{Logger: log})
+	parent := service.NewWithContext(t.Context(), service.Options{Name: "parent", Logger: log})
 	defer parent.Stop()
 	configOnly := config.WithLogger(t.Context(), config.GetLogger(parent.Context()))
-	child := service.NewWithContext(configOnly, "child", service.Options{})
+	child := service.NewWithContext(configOnly, service.Options{Name: "child"})
 	defer child.Stop()
 	config.GetLogger(child.Context()).Log(config.LevelInfo, "inherited")
 	if !strings.Contains(out.String(), "inherited") {
@@ -267,7 +265,7 @@ func TestEndToEndInheritedConfigLogger(t *testing.T) {
 }
 
 func TestEndToEndConcurrentEvents(t *testing.T) {
-	s := service.New("worker")
+	s := service.New(service.Options{Name: "worker"})
 	defer s.Stop()
 	const count = 32
 	pools := make([]pubsub.Poolx, count)

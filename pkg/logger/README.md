@@ -24,6 +24,37 @@ Use `Trace`, `Debug`, `Info`, `Warn` and `Error` in increasing order of severity
 Use `Log(level, message, fields...)` when the level varies. `LevelDisabled` turns logging off.
 Check `IsEnabled` before computing expensive fields. Disabled events skip the clock, transform, formatter and writer.
 
+## Batch writes
+
+Set `BatchSize` to the number of events to combine in a single write. Zero and one write each event immediately.
+Use `FlushInterval` to limit the delay at low traffic. A zero interval leaves the last batch pending until it fills or you flush it.
+
+```go
+log, err := logger.New(logger.Config{
+    Output:        os.Stdout,
+    BatchSize:     64,
+    FlushInterval: 250 * time.Millisecond,
+})
+if err != nil {
+    return err
+}
+log.Info("starting")
+log.With(logger.Str("worker", "queue")).Info("ready")
+return log.Flush()
+```
+
+- A parent and its children share one buffer. `Flush` on any of them drains it and leaves the logger open.
+  Call it after the last worker exits and before closing or flushing the underlying writer.
+- Each event is encoded before buffering. A batch holds up to 64 KiB of encoded data.
+  An event that would exceed the limit starts a new batch. Events of 64 KiB or more go directly to the writer after pending events.
+- The timer starts with the first event in a batch. Further writes leave that deadline unchanged.
+  An empty buffer needs no timer. Negative sizes and intervals are invalid.
+- Output is synchronous. A full batch can block its caller while the writer runs.
+  Failed writes go to `OnError`. An explicit `Flush` also returns its error. A partial write may already have published
+  some events, so the logger drops the failed batch without replaying it.
+- A wrapped backend can implement `Flushable` to support `Flush() error`. A backend without this method needs no flush.
+  See the [batch tests](batch_test.go) for deadlines, short writes and concurrent calls.
+
 ## Pass a logger through a context
 
 ```go
@@ -71,7 +102,7 @@ Return the complete event with any required line terminator. Returning an error 
 
 `OnError` receives formatter failures, write errors and `io.ErrShortWrite`. The default prints a short diagnostic to standard error
 without including the event or the underlying error. Avoid reporting persistent failures through the failing output.
-All hooks run synchronously and must support concurrent calls. See the [integration tests](integration_test.go).
+Hooks must support concurrent calls. A timed flush runs its error hook on the timer goroutine. See the [integration tests](integration_test.go).
 
 ## Use another backend
 
@@ -82,6 +113,8 @@ event fields. Copy fields you need to keep after the call. The [examples](exampl
 ## Performance
 
 Run the package benchmarks and [JSON comparison](benchmarks) from the repository root.
+`BenchmarkBatch` compares immediate output and batches of 64 events with the same fields and `io.Discard`.
+Use a representative writer to measure the cost of output in your application.
 
 ```sh
 dispat exec bench --for space:pkg --in pkg:logger

@@ -8,9 +8,9 @@ import (
 const noProgramCounter = 0
 
 // Use the text handler's quoting rules without first decoding a JSON line.
-func newTextEncoder(out *destination) func(Record) {
+func newTextEncoder(out *recorder) func(Record) {
 	// TextHandler serializes writes and returns errors after unlocking.
-	handler := slog.NewTextHandler(out.writer, &slog.HandlerOptions{ReplaceAttr: textAttribute})
+	handler := slog.NewTextHandler(out, &slog.HandlerOptions{ReplaceAttr: textAttribute})
 	return func(record Record) {
 		entry := slog.NewRecord(record.Time, slog.Level(record.Level), record.Message, noProgramCounter)
 		record.visitFields(func(field Field) {
@@ -19,7 +19,7 @@ func newTextEncoder(out *destination) func(Record) {
 			}
 		})
 		if err := handler.Handle(context.Background(), entry); err != nil {
-			out.onError(err)
+			out.cfg.OnError(err)
 		}
 	}
 }

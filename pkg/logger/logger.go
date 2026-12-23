@@ -3,6 +3,7 @@ package logger
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 )
@@ -20,16 +21,17 @@ const (
 )
 
 const (
-	traceName     = "trace"
-	debugName     = "debug"
-	infoName      = "info"
-	warnName      = "warn"
-	errorName     = "error"
-	disabledName  = "disabled"
-	unknownPrefix = "level("
-	unknownSuffix = ")"
-	noFields      = 0
-	loggerMissing = false
+	invalidLevelMessage = "logger: expected trace, debug, info, warn, error or disabled"
+	traceName           = "trace"
+	debugName           = "debug"
+	infoName            = "info"
+	warnName            = "warn"
+	errorName           = "error"
+	disabledName        = "disabled"
+	unknownPrefix       = "level("
+	unknownSuffix       = ")"
+	noFields            = 0
+	loggerMissing       = false
 )
 
 // String returns the lower-case level name.
@@ -144,4 +146,14 @@ func GetLogger(ctx context.Context) *Logger {
 		return log
 	}
 	return Nop()
+}
+
+// ParseLevel parses a lower-case level name without including invalid input in errors.
+func ParseLevel(name string) (Level, error) {
+	for level := LevelTrace; level <= LevelDisabled; level++ {
+		if name == level.String() {
+			return level, nil
+		}
+	}
+	return LevelDisabled, errors.New(invalidLevelMessage)
 }

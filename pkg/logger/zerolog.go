@@ -6,7 +6,7 @@ import (
 	"github.com/rs/zerolog"
 )
 
-type jsonWriter struct{ out *destination }
+type jsonWriter struct{ out *recorder }
 
 // The destination handles failures locally so zerolog's global hook stays untouched.
 func (w jsonWriter) Write(line []byte) (int, error) {
@@ -14,7 +14,7 @@ func (w jsonWriter) Write(line []byte) (int, error) {
 	return len(line), nil
 }
 
-func newJSONEncoder(out *destination) func(Record) {
+func newJSONEncoder(out *recorder) func(Record) {
 	log := zerolog.New(jsonWriter{out: out})
 	return func(record Record) {
 		event := log.Log().Str(levelKey, record.Level.String()).Time(timeKey, record.Time).Str(messageKey, record.Message)

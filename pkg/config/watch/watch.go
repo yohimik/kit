@@ -53,9 +53,7 @@ type Watcherx[T any] interface {
 
 // Watcher holds the last successful load and tracks its source files.
 type Watcher[T any] struct {
-	opts     Options[T]
-	log      config.Loggerx
-	debounce time.Duration
+	opts Options[T]
 
 	fs       *fsnotify.Watcher
 	done     chan struct{}
@@ -78,13 +76,11 @@ func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	log := opts.Logger
-	if log == nil {
-		log = config.GetLogger(ctx)
+	if opts.Logger == nil {
+		opts.Logger = config.GetLogger(ctx)
 	}
-	debounce := opts.Debounce
-	if debounce == unsetDuration {
-		debounce = DefaultDebounce
+	if opts.Debounce == unsetDuration {
+		opts.Debounce = DefaultDebounce
 	}
 
 	value, files, err := opts.Load(ctx)
@@ -103,12 +99,11 @@ func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	w := &Watcher[T]{
-		log:      log,
-		debounce: debounce,
-		fs:       fs,
-		done:     make(chan struct{}),
-		cancel:   cancel,
-		value:    value,
+		opts:   opts,
+		fs:     fs,
+		done:   make(chan struct{}),
+		cancel: cancel,
+		value:  value,
 	}
 	if fs != nil {
 		w.watchedDirs = make(map[string]struct{})
@@ -117,16 +112,16 @@ func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
 			return nil, errors.Join(err, fs.Close())
 		}
 	}
-	if log.Enabled(config.LevelInfo) {
-		log.Log(config.LevelInfo, config.EventWatchStarted,
+	if opts.Logger.Enabled(config.LevelInfo) {
+		opts.Logger.Log(config.LevelInfo, config.EventWatchStarted,
 			config.Str(pathFieldKey, first(files)), config.Num(filesFieldKey, len(files)))
 	}
 	if fs == nil {
 		// A fileless load has no source of reload events.
+		w.opts = Options[T]{Logger: opts.Logger}
 		context.AfterFunc(ctx, w.finish)
 		return w, nil
 	}
-	w.opts = opts
 	go w.run(ctx)
 	return w, nil
 }
@@ -161,9 +156,10 @@ func (w *Watcher[T]) Done() <-chan struct{} { return w.done }
 
 func (w *Watcher[T]) finish() {
 	w.cancel()
-	if w.log.Enabled(config.LevelDebug) {
-		w.log.Log(config.LevelDebug, config.EventWatchStopped, config.Str(pathFieldKey, first(w.Files())))
+	if w.opts.Logger.Enabled(config.LevelDebug) {
+		w.opts.Logger.Log(config.LevelDebug, config.EventWatchStopped, config.Str(pathFieldKey, first(w.Files())))
 	}
+	w.opts.Logger = nil
 	close(w.done)
 }
 
@@ -184,11 +180,11 @@ func (w *Watcher[T]) run(ctx context.Context) {
 			if !w.isWatched(event.Name) {
 				continue
 			}
-			if w.debounce < unsetDuration {
+			if w.opts.Debounce < unsetDuration {
 				w.reload(ctx)
 				continue
 			}
-			timer.Reset(w.debounce)
+			timer.Reset(w.opts.Debounce)
 		case err, ok := <-w.fs.Errors:
 			if !ok {
 				return
@@ -203,7 +199,7 @@ func (w *Watcher[T]) run(ctx context.Context) {
 func (w *Watcher[T]) stopWatching(ctx context.Context) {
 	w.closeErr = errors.Join(w.closeErr, w.fs.Close())
 	// The value can outlive the worker. Release captures held by callbacks.
-	w.opts = Options[T]{}
+	w.opts = Options[T]{Logger: w.opts.Logger}
 	if len(w.trackedFiles) == noFiles {
 		// A reload can drop the last file. Retire both workers and keep
 		// the same lifetime as a watcher that started without files.
@@ -228,8 +224,8 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 		err = w.retarget(value, files)
 	}
 	if err != nil {
-		if w.log.Enabled(config.LevelWarn) {
-			w.log.Log(config.LevelWarn, config.EventWatchReloadFailed,
+		if w.opts.Logger.Enabled(config.LevelWarn) {
+			w.opts.Logger.Log(config.LevelWarn, config.EventWatchReloadFailed,
 				config.Str(pathFieldKey, first(w.Files())), config.Err(err))
 		}
 		if w.opts.OnError != nil {
@@ -237,8 +233,8 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 		}
 		return
 	}
-	if w.log.Enabled(config.LevelInfo) {
-		w.log.Log(config.LevelInfo, config.EventWatchReloaded,
+	if w.opts.Logger.Enabled(config.LevelInfo) {
+		w.opts.Logger.Log(config.LevelInfo, config.EventWatchReloaded,
 			config.Str(pathFieldKey, first(files)), config.Num(filesFieldKey, len(files)))
 	}
 	if w.opts.OnUpdate != nil {
@@ -317,8 +313,8 @@ func (w *Watcher[T]) removeWatches(dirs []string) error {
 }
 
 func (w *Watcher[T]) reportWatchError(err error) {
-	if w.log.Enabled(config.LevelError) {
-		w.log.Log(config.LevelError, config.EventWatchFailed, config.Err(err))
+	if w.opts.Logger.Enabled(config.LevelError) {
+		w.opts.Logger.Log(config.LevelError, config.EventWatchFailed, config.Err(err))
 	}
 	if w.opts.OnError != nil {
 		w.opts.OnError(err)

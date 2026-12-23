@@ -873,3 +873,23 @@ type cleanupFailure struct{ causes []error }
 
 func (*cleanupFailure) Error() string     { return "cleanup failed" }
 func (f *cleanupFailure) Unwrap() []error { return f.causes }
+
+func TestEndToEndWatchOptionDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.json")
+	writeFile(t, path, `{"name":"worker"}`)
+	rec := &recorder{}
+	opts := Options[appConfig]{Load: loader(path)}
+	w, err := Start(config.WithLogger(t.Context(), rec), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.opts.Logger != rec || w.opts.Debounce != DefaultDebounce || opts.Logger != nil || opts.Debounce != 0 {
+		t.Error("watcher did not default a private copy of its options")
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !rec.isRecorded(config.EventWatchStopped) || w.opts.Logger != nil || w.opts.Load != nil {
+		t.Fatal("watcher lost shutdown logging or retained its dependencies")
+	}
+}
