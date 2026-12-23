@@ -5,6 +5,7 @@ From the repository root, verify the timestamps, then time the reads in Docker.
 ```sh
 dispat exec test:benchmarks --for space:pkg --in pkg:clock
 dispat exec compare --for space:pkg --in pkg:clock
+dispat exec bench --for space:pkg --in pkg:clock -- -benchtime=250ms -count=5
 ```
 
 Each iteration of `BenchmarkNow` reads one `time.Time`. The library calls go through the same `clock.Clockx` interface.
@@ -22,41 +23,63 @@ See the [dependency versions](go.mod).
 
 Five 250 ms runs per implementation with Go 1.26.12 on Linux arm64 under Docker Desktop on an Apple M5.
 The range shows the lowest and highest time per operation across those runs.
-The measured Git blobs were `a617c44` for [clock.go](../clock.go), `f261562` for [cached.go](../cached.go) and `13be700` for the [fixture](compare_test.go).
+The corresponding Git blobs are `a617c44` for [clock.go](../clock.go), `d204939` for [cached.go](../cached.go) and `13be700` for the [fixture](compare_test.go).
+Two internal names changed after measurement. The macOS compiler emitted identical instructions for the cache and benchmarks.
 
 | Read | Implementation | Median ns/op | Range (ns/op) | Bytes/op | Allocations/op |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Exact | Go `time.Now` | 38.52 | 35.92–39.05 | 0 | 0 |
-| Exact | Kit | 37.18 | 36.18–37.5 | 0 | 0 |
-| Exact | benbjohnson/clock 1.3.5 | 36.58 | 36.26–37.01 | 0 | 0 |
-| Exact | clockwork 0.5.0 | 35.8 | 35.69–36.88 | 0 | 0 |
-| Cached | Kit | 1.755 | 1.753–1.792 | 0 | 0 |
-| Cached | Go `sync.RWMutex` | 5.717 | 5.68–6.669 | 0 | 0 |
-| Frozen | Kit | 1.637 | 1.628–1.685 | 0 | 0 |
-| Frozen | benbjohnson/clock 1.3.5 | 7.192 | 7.173–7.355 | 0 | 0 |
-| Frozen | clockwork 0.5.0 | 6.728 | 6.551–6.767 | 0 | 0 |
+| Exact | Go `time.Now` | 33.88 | 33.69–38.9 | 0 | 0 |
+| Exact | Kit | 34.57 | 34.27–34.69 | 0 | 0 |
+| Exact | benbjohnson/clock 1.3.5 | 34.53 | 34.42–35.1 | 0 | 0 |
+| Exact | clockwork 0.5.0 | 34.44 | 34.14–34.95 | 0 | 0 |
+| Cached | Kit | 1.693 | 1.687–1.761 | 0 | 0 |
+| Cached | Go `sync.RWMutex` | 3.891 | 3.88–3.906 | 0 | 0 |
+| Frozen | Kit | 1.644 | 1.636–1.664 | 0 | 0 |
+| Frozen | benbjohnson/clock 1.3.5 | 4.85 | 4.846–4.856 | 0 | 0 |
+| Frozen | clockwork 0.5.0 | 3.799 | 3.764–3.823 | 0 | 0 |
 
-The ranges for exact reads overlap. The cached and frozen clocks have different freshness guarantees.
+Each group has different freshness guarantees. Compare implementations within the same group.
 
-## Cache lifecycle and reads
+## Cache reads and refreshes
 
-These medians compare `b67abc8` and `f261562` with the same [package fixture](../bench_test.go) at `f6ce8fc`.
-Five alternating 250 ms runs used Go 1.27.5 on macOS arm64 on an Apple M5 with ten logical processors.
-The lifecycle case creates and closes a cache with a one-hour interval. The read cases use a one-millisecond interval.
-Parallel times divide elapsed time by total reads across workers.
+The table compares the original ticker (`b67abc8`), the on-demand pointer cache (`8e45486`) and
+the atomic word cache (`d204939`). The same [read benchmarks](../bench_test.go) at `79290b4` ran on
+Go 1.27.5, macOS arm64, Apple M5, with ten logical processors. Each row reports the median of twelve
+runs in ns/op with `-benchtime=500ms`. Each implementation ran first, second and third equally often.
 
-| Benchmark | Before ns/op | Now ns/op | Before B/op | Now B/op | Before allocs/op | Now allocs/op |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Now/Cached | 1.742 | 1.84 | 0 | 0 | 0 | 0 |
-| ParallelCachedNow | 0.1583 | 0.1123 | 0 | 0 | 0 | 0 |
-| CachedLifecycle | 595.6 | 203.6 | 528 | 360 | 8 | 7 |
+Serial reads use `Clockx`. Parallel reads use ten workers, either calling `*Cached` directly or through
+`Clockx`. Parallel times divide elapsed time by total reads across workers. All caches use a millisecond
+interval. All read rows reported 0 B/op and 0 allocs/op.
 
-A second comparison isolated serial reads through `Clockx`. Ten 500 ms runs per version alternated the order
-across pairs. The median rose from 1.675 ns to 1.747 ns. Parallel reads improved in the package benchmark.
+| Read | Ticker | Pointer | Atomic word |
+| --- | ---: | ---: | ---: |
+| Serial through `Clockx` | 1.8485 | 1.8965 | 1.814 |
+| Parallel through `*Cached` | 0.1593 | 0.10395 | 0.10135 |
+| Parallel through `Clockx` | 0.24275 | 0.2593 | 0.2435 |
 
-Fresh reads allocate nothing. Each actual refresh publishes a new immutable sample.
-The read rows round the occasional sample allocation down to zero per operation.
-Idle caches leave the timer disarmed after expiry until the next read.
+Go stops calibration at one billion reads, so these parallel runs finish before 500 ms.
+A separate comparison alternated the pointer and atomic word implementations in batches of three
+direct parallel runs, reversing the order for each pair of batches. Across 60 runs per implementation,
+the medians were 0.10765 ns/op for the pointer cache and 0.1064 ns/op for the atomic word.
+The ranges overlapped at 0.1016–0.1126 and 0.1009–0.1120 ns/op respectively.
+Both reported 0 B/op and 0 allocs/op.
+
+A read benchmark can round an occasional allocation down to zero. The [refresh benchmark](../refresh_test.go)
+at `c3fb357` invokes the expiry callback before every read and includes resetting the timer.
+The pointer fixture clears the old sample pointer as its callback did. The lifecycle benchmark creates
+and closes a cache with a one-hour interval. These are medians from six alternating 250 ms runs on the same host.
+
+| Operation | Cache | ns/op | Bytes/op | Allocations/op |
+| --- | --- | ---: | ---: | ---: |
+| Refresh | Pointer | 59.05 | 24 | 1 |
+| Refresh | Atomic word | 52.545 | 0 | 0 |
+| Create and close | Pointer | 199.65 | 360 | 7 |
+| Create and close | Atomic word | 197.25 | 352 | 6 |
+
+In the Docker package benchmark, the refresh median was 65.76 ns/op,
+0 B/op and 0 allocs/op across five 250 ms runs.
+The [allocation test](../alloc_test.go) also exercises 1,000 actual timer expirations using virtual time
+and checks that every read observes the new timestamp.
 
 ## Exact reads over a longer interval
 

@@ -4,6 +4,7 @@ package clock_test
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yohimik/kit/pkg/clock"
@@ -22,4 +23,24 @@ func TestReadAllocations(t *testing.T) {
 			t.Errorf("%T.Now allocated %.2f times per read", source, got)
 		}
 	}
+}
+
+func TestCachedRefreshAllocations(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache, err := clock.NewCached(t.Context(), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cache.Close()
+		got := testing.AllocsPerRun(allocationRunCount, func() {
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if sample := cache.Now(); !sample.Equal(time.Now()) {
+				t.Fatalf("expired cache returned %v at %v", sample, time.Now())
+			}
+		})
+		if got != 0 {
+			t.Fatalf("expired cache allocated %.2f times per refresh", got)
+		}
+	})
 }

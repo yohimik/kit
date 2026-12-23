@@ -63,3 +63,21 @@ func BenchmarkParallelCachedNow(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkParallelClockx(b *testing.B) {
+	cache, err := clock.NewCached(b.Context(), time.Millisecond)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer cache.Close()
+	benchmarkParallelReads(b, cache)
+}
+
+func benchmarkParallelReads(b *testing.B, source clock.Clockx) {
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			runtime.KeepAlive(source.Now())
+		}
+	})
+}

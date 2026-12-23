@@ -49,8 +49,11 @@ stamp := source.Now()
 
 The first sample is available immediately. The interval must be positive. An already canceled context returns its error.
 One short timer callback marks the sample as expired. The next `Now` reads the wall clock and starts a new interval.
-Concurrent readers share the refresh. A fresh read takes one atomic load and allocates nothing.
-Each refresh allocates an immutable time sample so that concurrent readers can finish using the previous one.
+Concurrent readers share the refresh. Both fresh reads and refreshes are allocation-free after construction.
+
+The cache publishes seconds and nanoseconds together in one atomic word. A fresh read takes one atomic
+load for timestamps in a 34-bit window from March 1634 to August 2178. Outside that range, readers use
+the same lock as the refresher to preserve the full timestamp. The zero value stays at the Unix epoch.
 
 There is no dedicated goroutine per cache. An idle cache keeps its last sample until the next read.
 A delayed timer callback can extend the interval. Samples are in local time and have no monotonic reading.
@@ -61,6 +64,8 @@ Closing an idle cache freezes the last sample, even if the interval has elapsed.
 ## Performance
 
 Run the package benchmarks and [clock comparisons](benchmarks) from the repository root.
+`BenchmarkCachedRefresh` forces expiry on every operation. The [allocation test](alloc_test.go)
+advances virtual time to exercise the timer and the first read after each expiry.
 
 ```sh
 dispat exec bench --for space:pkg --in pkg:clock

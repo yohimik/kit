@@ -9,8 +9,22 @@ import (
 )
 
 const (
-	zeroDuration        = 0
-	unixEpochSeconds    = 0
+	zeroDuration     = 0
+	unixEpochSeconds = 0
+	nanosecondBits   = 30
+	nanosecondMask   = 1<<nanosecondBits - 1
+	maxPackedSeconds = ^uint64(0) >> nanosecondBits
+
+	// Choose the 34-bit window containing 1970 aligned to the start of
+	// year one. Go can fold the epoch adjustment in time.Unix into a
+	// constant with all 34 low bits clear.
+	yearOneToUnixSeconds = 62_135_596_800
+	epochOffsetSeconds   = int64(yearOneToUnixSeconds & maxPackedSeconds)
+
+	uninitializedSample = 0
+	firstSample         = 1
+	expiredSample       = ^uint64(0)
+	extendedSample      = expiredSample - 1
 	intervalErrorFormat = "clock: refresh interval must be positive, got %s"
 )
 
@@ -24,8 +38,8 @@ type Cachedx interface {
 // Use NewCached to initialize it. The zero value stays at the Unix epoch.
 // Do not copy a Cached clock.
 type Cached struct {
-	current    atomic.Pointer[time.Time]
-	lastSample *time.Time
+	current    atomic.Uint64
+	lastSample time.Time
 	mu         sync.Mutex
 	interval   time.Duration
 	ctx        context.Context
@@ -43,10 +57,9 @@ func NewCached(ctx context.Context, interval time.Duration) (*Cached, error) {
 		return nil, err
 	}
 	c := &Cached{ctx: ctx, interval: interval}
-	c.lastSample = takeSample()
-	c.current.Store(c.lastSample)
+	c.publish(time.Now())
 	// Expiration only invalidates the fast path. An idle cache never rearms itself.
-	c.timer = time.AfterFunc(interval, func() { c.current.Store(nil) })
+	c.timer = time.AfterFunc(interval, c.expire)
 	c.mu.Lock()
 	c.stopClose = context.AfterFunc(ctx, c.Close)
 	c.mu.Unlock()
@@ -56,34 +69,55 @@ func NewCached(ctx context.Context, interval time.Duration) (*Cached, error) {
 // Now returns the last sample in local time without a monotonic reading.
 // A delayed timer callback can extend the sample's lifetime.
 func (c *Cached) Now() time.Time {
-	if current := c.current.Load(); current != nil {
-		return *current
-	}
-	return c.refresh()
+	return c.read(time.Unix, (*Cached).refresh)
 }
 
-func takeSample() *time.Time {
-	sample := time.Now().Round(zeroDuration)
-	return &sample
+// Passing the two paths as function arguments lets Go inline reads through
+// *Cached. The range check also eliminates normalization in time.Unix.
+func (c *Cached) read(unix func(int64, int64) time.Time, refresh func(*Cached) time.Time) time.Time {
+	sample := c.current.Load() - firstSample
+	nanos := int64(sample & nanosecondMask)
+	if nanos < int64(time.Second) {
+		return unix(int64(sample>>nanosecondBits)-epochOffsetSeconds, nanos)
+	}
+	return refresh(c)
+}
+
+// Add one to reserve zero for an uninitialized cache. After subtracting
+// one, all three markers have invalid nanoseconds and take the slow path.
+// The mutex protects lastSample once the cache is shared.
+func (c *Cached) publish(sample time.Time) {
+	c.lastSample = sample.Round(zeroDuration)
+	seconds := uint64(sample.Unix() + epochOffsetSeconds)
+	if seconds > maxPackedSeconds {
+		c.current.Store(extendedSample)
+		return
+	}
+	packed := seconds<<nanosecondBits | uint64(sample.Nanosecond())
+	c.current.Store(packed + firstSample)
+}
+
+func (c *Cached) expire() {
+	c.current.Store(expiredSample)
 }
 
 func (c *Cached) refresh() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if current := c.current.Load(); current != nil {
-		return *current
-	}
-	if c.lastSample == nil {
+	sample := c.current.Load()
+	if sample == uninitializedSample {
 		return time.Unix(unixEpochSeconds, zeroDuration)
 	}
-	if c.timer == nil || c.ctx.Err() != nil {
-		c.current.Store(c.lastSample)
-		return *c.lastSample
+	if sample != expiredSample {
+		return c.lastSample
 	}
-	c.lastSample = takeSample()
-	c.current.Store(c.lastSample)
+	if c.timer == nil || c.ctx.Err() != nil {
+		c.publish(c.lastSample)
+		return c.lastSample
+	}
+	c.publish(time.Now())
 	c.timer.Reset(c.interval)
-	return *c.lastSample
+	return c.lastSample
 }
 
 // Close freezes the last sample. Concurrent and repeated calls are safe.
@@ -96,6 +130,6 @@ func (c *Cached) Close() {
 		c.timer.Stop()
 		c.timer = nil
 		c.ctx = nil
-		c.current.Store(c.lastSample)
+		c.publish(c.lastSample)
 	}
 }
