@@ -249,9 +249,13 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 // A loader may wrap cancellation with a file or key before returning it.
 // A joined cleanup failure still needs to reach Close through those wrappers.
 func isCancellationOnly(err, canceled error) bool {
+	// A failure can implement Unwrap() []error without having any causes.
+	if !errors.Is(err, canceled) {
+		return false
+	}
 	var joined interface{ Unwrap() []error }
 	if !errors.As(err, &joined) {
-		return errors.Is(err, canceled)
+		return true
 	}
 	for _, cause := range joined.Unwrap() {
 		if !isCancellationOnly(cause, canceled) {

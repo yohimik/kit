@@ -336,3 +336,52 @@ func BenchmarkCgroupBackgroundJob(b *testing.B) {
 		}
 	}
 }
+
+func TestEndToEndCgroupParentThroughLink(t *testing.T) {
+	parent := newTestCgroupParent(t)
+	child, err := os.MkdirTemp(parent, "service-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(child); err != nil {
+			t.Error(err)
+		}
+	})
+	dir := t.TempDir()
+	link := filepath.Join(dir, "service")
+	if err := os.Symlink(child, link); err != nil {
+		t.Fatal(err)
+	}
+	// Resolve the parent of the link target, as the kernel does for mkdir.
+	shell := CgroupShell{Parent: link + "/.."}
+	if ok, err := shell.Evaluate(t.Context(), "true", dir); !ok || err != nil {
+		t.Fatalf("delegated parent via link returned %t, %v", ok, err)
+	}
+}
+
+func TestEndToEndCgroupCleanupThroughLink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "delegated", "service")
+	nested := filepath.Join(dir, "delegated", "condition", "worker")
+	unrelated := filepath.Join(dir, "condition", "worker")
+	for _, path := range []string{target, nested, unrelated} {
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(dir, "service")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	err := removeShellCgroup(link+"/../condition", time.Now().Add(time.Second))
+	if err != nil {
+		t.Errorf("cleanup via link failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(nested)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("condition directory survived: %v", err)
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Errorf("unrelated directory affected: %v", err)
+	}
+}

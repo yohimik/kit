@@ -803,6 +803,7 @@ func TestEndToEndImmediateWatchSwitch(t *testing.T) {
 }
 
 func TestEndToEndCloseDuringConditionCleanup(t *testing.T) {
+	withoutCauses := &cleanupFailure{}
 	cleanupErr := errors.New("unable to remove condition cgroup")
 	for _, tc := range []struct {
 		name         string
@@ -813,6 +814,7 @@ func TestEndToEndCloseDuringConditionCleanup(t *testing.T) {
 		{name: "canceled"},
 		{name: "joined cancellation", extra: context.Canceled, cancelParent: true},
 		{name: "cleanup", extra: cleanupErr, want: cleanupErr},
+		{name: "cleanup without nested causes", extra: withoutCauses, want: withoutCauses},
 		{name: "parent canceled", extra: errors.Join(context.Canceled, cleanupErr), want: cleanupErr, cancelParent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -865,3 +867,9 @@ func TestEndToEndCloseDuringConditionCleanup(t *testing.T) {
 		})
 	}
 }
+
+// A cleanup failure can have a message of its own and no additional causes.
+type cleanupFailure struct{ causes []error }
+
+func (*cleanupFailure) Error() string     { return "cleanup failed" }
+func (f *cleanupFailure) Unwrap() []error { return f.causes }

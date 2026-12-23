@@ -18,6 +18,7 @@ const (
 	cgroupRemoveOperation     = "rmdir"
 	cgroupPrefix              = "kit-condition-"
 	cgroupKillFile            = "cgroup.kill"
+	cgroupPathSeparator       = string(os.PathSeparator)
 	cgroupKillCommand         = "1"
 	cgroupExistingFileMode    = 0
 	isCgroupPlacementEnabled  = true
@@ -58,6 +59,12 @@ func createShellCgroup(parent string) (string, error) {
 	return os.MkdirTemp(parent, cgroupPrefix)
 }
 
+// Keep the kernel's resolution of the parent used by MkdirTemp. Cleaning
+// a path containing a symlink followed by ".." can select a different group.
+func joinCgroupPath(parent, name string) string {
+	return parent + cgroupPathSeparator + name
+}
+
 func runCgroupShell(ctx context.Context, cmd *exec.Cmd, path string) (isMatch bool, err error) {
 	defer func() {
 		// Finalize even after the caller's deadline. A cleanup error must
@@ -73,7 +80,7 @@ func runCgroupShell(ctx context.Context, cmd *exec.Cmd, path string) (isMatch bo
 	}
 	// Open the kill switch before starting any code. Never fall back to
 	// moving a running shell, which can already have forked outside the group.
-	kill, err := os.OpenFile(filepath.Join(path, cgroupKillFile), os.O_WRONLY, cgroupExistingFileMode)
+	kill, err := os.OpenFile(joinCgroupPath(path, cgroupKillFile), os.O_WRONLY, cgroupExistingFileMode)
 	if err != nil {
 		return referenceAbsent, errors.Join(err, group.Close())
 	}
@@ -137,7 +144,7 @@ func removeNestedCgroups(path string, deadline time.Time) error {
 			failures = append(failures, &os.PathError{Op: cgroupRemoveOperation, Path: path, Err: unix.EBUSY})
 			break
 		}
-		if err := removeShellCgroup(filepath.Join(path, entry.Name()), deadline); err != nil {
+		if err := removeShellCgroup(joinCgroupPath(path, entry.Name()), deadline); err != nil {
 			failures = append(failures, err)
 		}
 	}
