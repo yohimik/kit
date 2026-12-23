@@ -67,7 +67,7 @@ func TestErrorsRenderTheirParts(t *testing.T) {
 		{&FileError{Path: "a.json", Err: os.ErrNotExist},
 			"cannot read a.json: file does not exist", os.ErrNotExist},
 		{&KeyError{File: "a.json", Key: "env", Err: ErrRefTarget},
-			"a.json: env: $ref must name another config file, a list of files or an environment selector", ErrRefTarget},
+			"a.json: env: $ref must name another config file, a list of files or a script condition", ErrRefTarget},
 		{&RefChainError{Err: ErrRefCycle, Chain: []string{"a (k)", "a"}},
 			"$ref cycle: a (k) -> a; a file cannot reference itself, directly or through another", ErrRefCycle},
 		{&RefChainError{Err: ErrRefDepth, Chain: []string{"a (k)", "b"}, Depth: 32},

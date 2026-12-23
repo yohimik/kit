@@ -11,7 +11,7 @@ const (
 	unsupportedFormatErrorMessage = "unsupported config file format"
 	refCycleErrorMessage          = "$ref cycle"
 	refDepthErrorMessage          = "$ref nesting too deep"
-	refTargetErrorMessage         = "$ref must name another config file, a list of files or an environment selector"
+	refTargetErrorMessage         = "$ref must name another config file, a list of files or a script condition"
 	unknownKeyErrorMessage        = "unknown key"
 	foldCollisionErrorMessage     = "keys collide case-insensitively"
 	tomlEditErrorMessage          = "a TOML config cannot be rewritten in place"

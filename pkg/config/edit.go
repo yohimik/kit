@@ -230,10 +230,7 @@ func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (s
 		if node == nil {
 			return path, keyPath, nil
 		}
-		targets, isRef, err := l.readRefTargets(node)
-		if err != nil {
-			return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
-		}
+		_, isRef := node[l.opts.RefKey]
 		var value any
 		var isLocal bool
 		if len(rest) != noEntries {
@@ -246,11 +243,15 @@ func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (s
 			if len(node) > referenceKeyCount && len(rest) == noEntries {
 				return emptyPath, nil, l.editConflict(location, depth, ErrRefEdit)
 			}
-			if len(targets) > singleTargetCount {
-				return emptyPath, nil, l.editConflict(location, depth, ErrMultiRefEdit)
-			}
 			if err := edit.checkReferenceOwner(root, keyPath[:depth]); err != nil {
 				return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
+			}
+			targets, _, err := r.readRefTargets(ctx, node, path)
+			if err != nil {
+				return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
+			}
+			if len(targets) > singleTargetCount {
+				return emptyPath, nil, l.editConflict(location, depth, ErrMultiRefEdit)
 			}
 			target := resolveReferencePath(targets[firstIndex], path)
 			if err := r.pushReference(path, editKeyPath(keyPath[:depth]), target); err != nil {
@@ -335,38 +336,6 @@ func (s *editSource) isUniqueJSONReference(root any, parents []string) bool {
 	}
 	_, _, err := lookupEditKey(node, refKey)
 	return err == nil
-}
-
-// Selector cases are exact environment values. Reject repeated names without
-// exposing them in diagnostics or folding distinct values together.
-func checkJSONSelector(decoder *json.Decoder) error {
-	token, err := decoder.Token()
-	if err != nil {
-		return err
-	}
-	delimiter, ok := token.(json.Delim)
-	if !ok {
-		return nil
-	}
-	seen := make(map[string]struct{})
-	for decoder.More() {
-		if delimiter == jsonObjectOpen {
-			key, err := decoder.Token()
-			if err != nil {
-				return err
-			}
-			name := key.(string)
-			if _, exists := seen[name]; exists {
-				return ErrFoldCollision
-			}
-			seen[name] = struct{}{}
-		}
-		if err := checkJSONSelector(decoder); err != nil {
-			return err
-		}
-	}
-	_, err = decoder.Token()
-	return err
 }
 
 func (s *editSource) checkYAMLReference(keys []string) error {

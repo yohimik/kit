@@ -749,13 +749,13 @@ func TestRefListFailures(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct{ name, body, want string }{
 		{"no files at all", `{"env": {"$ref": []}}`,
-			"env: $ref names no files: the list must hold at least one path"},
+			"$ref list must hold at least one path"},
 		{"a file that is not named", `{"env": {"$ref": ["./env.yaml", 7]}}`,
-			"env: $ref[1] must name another config file"},
+			"invalid entry $ref[1]"},
 		{"a name that is blank", `{"env": {"$ref": ["./env.yaml", "  "]}}`,
-			"env: $ref[1] must name another config file"},
+			"invalid entry $ref[1]"},
 		{"neither a file nor a list", `{"env": {"$ref": 7}}`,
-			"env: $ref must name another config file, a list of files or an environment selector"},
+			"env: $ref must name another config file, a list of files or a script condition"},
 		{"a file that is missing", `{"env": {"$ref": ["./env.yaml", "./absent.json"]}}`,
 			`env: $ref "./absent.json": cannot read`},
 		{"a file that is empty", `{"env": {"$ref": ["./env.yaml", "./empty.yaml"]}}`,

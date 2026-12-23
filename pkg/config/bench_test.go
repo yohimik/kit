@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -398,11 +399,11 @@ func BenchmarkReadSettings(b *testing.B) {
 	loader := NewLoader(Options{
 		ReadFile: func(path string) ([]byte, error) {
 			if path == "app.json" {
-				return []byte(`{"$ref":{"env":"STAGE","cases":{"prod":"live.json"}}}`), nil
+				return []byte(`{"$ref":{"if":"true","then":"live.json"}}`), nil
 			}
 			return []byte(`{"name":"service","server":{"port":80,"host":"local"}}`), nil
 		},
-		LookupEnv: func(name string) (string, bool) { return "prod", name == "STAGE" },
+		Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil }),
 	})
 	sources := Sources{
 		Environment: EnvBinding{Prefix: "APP_", Keys: []string{"server.port"}, Environ: []string{"APP_SERVER_PORT=81"}},
@@ -469,5 +470,18 @@ func BenchmarkResolveEdit(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func BenchmarkShellCondition(b *testing.B) {
+	requireShell(b)
+	shell := Shell{Env: []string{"STAGE=production"}}
+	dir := b.TempDir()
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		if ok, err := shell.Evaluate(ctx, `[ "$STAGE" = production ]`, dir); err != nil || !ok {
+			b.Fatalf("condition returned %t, %v", ok, err)
+		}
 	}
 }

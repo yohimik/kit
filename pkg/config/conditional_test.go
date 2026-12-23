@@ -4,13 +4,24 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
+func requireShell(t testing.TB) {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("these fixtures require a POSIX sh on PATH")
+	}
+}
+
 func TestEndToEndConditionalReferences(t *testing.T) {
+	requireShell(t)
 	dir := t.TempDir()
 	write := func(name, body string) string {
 		return writeFile(t, fileFixture{dir: dir, name: name, body: body})
@@ -18,17 +29,22 @@ func TestEndToEndConditionalReferences(t *testing.T) {
 	base := write("shared/base.json", `{"name":"base","strict":true}`)
 	live := write("shared/live.toml", "name = 'live'\n")
 	local := write("shared/local.yaml", "name: local\n")
+	stage := write("shared/stage.json", `{"name":"stage"}`)
 	empty := write("shared/empty.json", `{"name":"empty"}`)
-	path := write("app.yaml", `$ref:
-  env: KIT_STAGE
-  cases:
-    production: [shared/base.json, shared/live.toml]
-    "": shared/empty.json
-    ignored: missing.yaml
-  default: shared/local.yaml
+	write("cfg/ready", "ok\n")
+	path := write("cfg/app.yaml", `$ref:
+  if: |
+    test -f ready || exit 3
+    [ "$KIT_STAGE" = production ]
+  then: [../shared/base.json, ../shared/live.toml]
+  elif:
+    - if: '[ "$KIT_STAGE" = staging ]'
+      then: ../shared/stage.json
+    - if: '[ "${KIT_STAGE+set}" = set ] && [ -z "$KIT_STAGE" ]'
+      then: ../shared/empty.json
+  else: ../shared/local.yaml
 logLevel: info
 `)
-	var loader Loaderx = NewLoader(Options{})
 	for _, tc := range []struct {
 		value string
 		isSet bool
@@ -36,22 +52,21 @@ logLevel: info
 		files []string
 	}{
 		{"production", true, "live", []string{path, base, live}},
+		{"staging", true, "stage", []string{path, stage}},
 		{"", true, "empty", []string{path, empty}},
 		{"", false, "local", []string{path, local}},
 		{"PRODUCTION", true, "local", []string{path, local}},
 	} {
-		t.Setenv("KIT_STAGE", tc.value)
-		if !tc.isSet {
-			if err := os.Unsetenv("KIT_STAGE"); err != nil {
-				t.Fatal(err)
-			}
+		env := []string{}
+		if tc.isSet {
+			env = append(env, "KIT_STAGE="+tc.value)
 		}
+		var loader Loaderx = NewLoader(Options{Condition: Shell{Env: env}})
 		tree, err := loader.ReadTree(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var rendered Treex = tree
-		values := rendered.Settings(loader, nil)
+		values := tree.Settings(loader, nil)
 		if values["name"] != tc.want || values["logLevel"] != "info" || !slices.Equal(tree.Files, tc.files) {
 			t.Fatalf("got %v from %v, want %s from %v", values, tree.Files, tc.want, tc.files)
 		}
@@ -63,9 +78,6 @@ logLevel: info
 		} else if err != nil || owner != tc.files[1] || !slices.Equal(key, []string{"name"}) {
 			t.Fatalf("edit resolved to %q %v, %v", owner, key, err)
 		}
-		if file, _, err := loader.ResolveEdit(t.Context(), path, []string{"logLevel"}); err != nil || file != path {
-			t.Fatalf("local edit resolved to %q, %v", file, err)
-		}
 	}
 }
 
@@ -73,50 +85,116 @@ func TestEndToEndConditionalRefListAndEdit(t *testing.T) {
 	dir := t.TempDir()
 	base := writeFile(t, fileFixture{dir: dir, name: "base.json", body: `{"name":"base"}`})
 	chosen := writeFile(t, fileFixture{dir: dir, name: "chosen.json", body: `{"name":"chosen"}`})
-	path := writeFile(t, fileFixture{dir: dir, name: "app.toml", body: `"$include" = ["base.json", {env = "STAGE", cases = {prod = "chosen.json"}}]`})
-	loader := NewLoader(Options{RefKey: "$include", LookupEnv: func(name string) (string, bool) { return "prod", name == "STAGE" }})
+	path := writeFile(t, fileFixture{dir: dir, name: "app.toml", body: `"$include" = ["base.json", {if = "choose", then = "chosen.json"}]`})
+	var calls []string
+	evaluate := ConditionFunc(func(ctx context.Context, script, folder string) (bool, error) {
+		if ctx == nil || folder != dir {
+			t.Fatalf("condition context %v, directory %q", ctx, folder)
+		}
+		calls = append(calls, script)
+		return script == "choose", nil
+	})
+	loader := NewLoader(Options{RefKey: "$include", Condition: evaluate})
 	tree, err := loader.ReadTree(t.Context(), path)
 	if err != nil || tree.Root["name"] != "chosen" || !slices.Equal(tree.Files, []string{path, base, chosen}) {
 		t.Fatalf("unexpected selection %v, %v", tree, err)
 	}
-	nested := writeFile(t, fileFixture{dir: dir, name: "nested.json", body: `{"app":{"$include":{"env":"STAGE","cases":{"prod":"chosen.json","other":"base.json"}}}}`})
+	nested := writeFile(t, fileFixture{dir: dir, name: "nested.json", body: `{"app":{"$include":{"if":"skip","then":"missing.json","elif":[{"if":"choose","then":"chosen.json"},{"if":"unreachable","then":"never.json"}]},"local":true}}`})
+	if file, _, err := loader.ResolveEdit(t.Context(), nested, []string{"app", "local"}); err != nil || file != nested || !slices.Equal(calls, []string{"choose"}) {
+		t.Fatalf("local edit resolved to %s after %v, %v", file, calls, err)
+	}
 	file, key, err := loader.ResolveEdit(t.Context(), nested, []string{"app", "name"})
-	if err != nil || file != chosen {
-		t.Fatalf("resolved to %s, %v", file, err)
+	if err != nil || file != chosen || !slices.Equal(calls, []string{"choose", "skip", "choose"}) {
+		t.Fatalf("resolved to %s after %v, %v", file, calls, err)
 	}
 	if err := ApplyEdits(t.Context(), file, []Edit{{KeyPath: key, Value: "new"}}); err != nil {
 		t.Fatal(err)
 	}
-	values, err := loader.StringMapAt(t.Context(), nested, []string{"app"})
-	if err != nil || values["name"] != "new" {
+	values, err := loader.ReadTree(t.Context(), nested)
+	if err != nil || values.Root["app"].(map[string]any)["name"] != "new" {
 		t.Fatalf("edit missing %v, %v", values, err)
 	}
 }
 
 func TestEndToEndInvalidConditionalRefs(t *testing.T) {
-	const secret = "private-unmatched-value"
-	loader := NewLoader(Options{LookupEnv: func(string) (string, bool) { return secret, true }})
+	loader := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+		t.Fatal("invalid selector ran a command")
+		return false, nil
+	})})
 	dir := t.TempDir()
 	for _, raw := range []string{
 		`{}`,
-		`{"env":"a=b","cases":{"dev":"dev.json"}}`,
-		`{"env":"STAGE","cases":{}}`,
-		`{"env":"STAGE","cases":{"dev":false}}`,
-		`{"env":"STAGE","cases":{"dev":"dev.json"},"other":"bad"}`,
-		`{"env":"STAGE","cases":{"dev":["dev.json"," "]}}`,
-		`{"env":"STAGE","cases":{"dev":"dev.json"},"default":[]}`,
-		`[{"env":"STAGE","cases":{"dev":"dev.json"}}]`,
+		`{"env":"STAGE","cases":{"dev":"dev.json"},"default":"default.json"}`,
+		`{"if":" ","then":"a"}`,
+		`{"if":"secret","then":"a","unknown":1}`,
+		`{"if":"secret","then":false}`,
+		`{"if":"secret","then":"a","else":[]}`,
+		`{"if":"secret","then":"a","elif":{}}`,
+		`{"if":"secret","then":"a","elif":[false]}`,
+		`{"if":"secret","then":"a","elif":[{"if":"later","then":["valid"," "]}]}`,
+		`[{"if":"secret","then":"a"},{"if":"later","then":null}]`,
+		`[{"if":"secret","then":"a"},false]`,
 	} {
 		path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"app":{"$ref":` + raw + `}}`})
 		_, err := loader.ReadTree(t.Context(), path)
 		var key *KeyError
-		if !errors.Is(err, ErrRefTarget) || !errors.As(err, &key) || key.Key != "app" || strings.Contains(err.Error(), secret) {
+		if !errors.Is(err, ErrRefTarget) || !errors.As(err, &key) || key.Key != "app" || strings.Contains(err.Error(), "secret") {
 			t.Fatalf("invalid selector %s produced %v", raw, err)
 		}
 	}
-	path := writeFile(t, fileFixture{dir: dir, name: "loop.json", body: `{"$ref":{"env":"STAGE","cases":{"dev":"missing.json"},"default":"loop.json"}}`})
-	if _, err := loader.ReadTree(t.Context(), path); !errors.Is(err, ErrRefCycle) {
-		t.Fatalf("cycle returned %v", err)
+}
+
+func TestEndToEndConditionFailures(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "loop.json", body: `{"$ref":{"if":"test","then":"loop.json"}}`})
+	match := ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil })
+	miss := ConditionFunc(func(context.Context, string, string) (bool, error) { return false, nil })
+	for _, tc := range []struct {
+		opts Options
+		want error
+	}{
+		{Options{}, ErrRefTarget},
+		{Options{Condition: ConditionFunc(nil)}, ErrRefTarget},
+		{Options{Condition: match, MaxRefDepth: -1}, ErrRefDepth},
+		{Options{Condition: match}, ErrRefCycle},
+		{Options{Condition: miss}, ErrRefTarget},
+	} {
+		l := NewLoader(tc.opts)
+		if tree, err := l.ReadTree(nil, path); tree != nil || !errors.Is(err, tc.want) {
+			t.Fatalf("read returned %v, %v, want %v", tree, err, tc.want)
+		}
+		if file, keys, err := l.ResolveEdit(t.Context(), path, []string{"name"}); file != "" || keys != nil || !errors.Is(err, tc.want) {
+			t.Fatalf("edit returned %s %v, %v, want %v", file, keys, err, tc.want)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { cancel(); return true, nil })})
+	if _, err := l.ReadTree(ctx, path); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled selection: %v", err)
+	}
+}
+
+func TestEndToEndShellErrors(t *testing.T) {
+	requireShell(t)
+	dir := t.TempDir()
+	writeFile(t, fileFixture{dir: dir, name: "fallback.json", body: `{"name":"wrong"}`})
+	for _, tc := range []struct {
+		script string
+		shell  Shell
+		cause  error
+	}{
+		{"echo secret >&2; exit 2", Shell{}, ErrRefTarget},
+		{"if secret", Shell{}, ErrRefTarget},
+		{"secret", Shell{Path: filepath.Join(dir, "missing-shell")}, ErrRefTarget},
+		{"while :; do :; done", Shell{Timeout: 50 * time.Millisecond}, context.DeadlineExceeded},
+	} {
+		path := writeFile(t, fileFixture{dir: dir, name: "root.json", body: `{"$ref":{"if":"` + tc.script + `","then":"fallback.json","else":"fallback.json"}}`})
+		l := NewLoader(Options{Condition: tc.shell})
+		tree, err := l.ReadTree(t.Context(), path)
+		if tree != nil || !errors.Is(err, tc.cause) || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("unexpected script failure: %v, %v", tree, err)
+		}
 	}
 }
 
@@ -176,5 +254,103 @@ func TestEndToEndLayerFailures(t *testing.T) {
 		if err == nil || settings != nil || files != nil || (tc.cause != nil && !errors.Is(err, tc.cause)) || strings.Contains(err.Error(), "secret") {
 			t.Fatalf("got partial result %v, %v or unexpected error %v", settings, files, err)
 		}
+	}
+}
+
+func TestEndToEndTrustedShellDiscovery(t *testing.T) {
+	requireShell(t)
+	t.Setenv("KIT_DEPLOYMENT", "release")
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "app.yaml", body: `$ref:
+  if: |
+    printf '%s' ignored
+    test "$KIT_DEPLOYMENT" = release
+  then: live.json
+  elif:
+    - if: 'touch unreachable'
+      then: missing.json
+`})
+	target := writeFile(t, fileFixture{dir: dir, name: "live.json", body: `{"name":"old"}`})
+	l := NewLoader(Options{Condition: Shell{}})
+	found, err := l.ResolveTree(t.Context(), dir, Resolver{Names: []string{"app.yaml"}})
+	if err != nil || found.Tree == nil || found.Tree.Root["name"] != "old" || !slices.Equal(found.Tree.Files, []string{path, target}) {
+		t.Fatalf("discovery returned %+v, %v", found, err)
+	}
+	owner, rest, err := l.ResolveEdit(t.Context(), path, []string{"name"})
+	if err != nil || owner != target || !slices.Equal(rest, []string{"name"}) {
+		t.Fatalf("owner %q %q, %v", owner, rest, err)
+	}
+	if err := applyEdits(t, owner, Edit{KeyPath: rest, Value: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	values, files, err := l.ReadSettings(t.Context(), path, Sources{})
+	if err != nil || values["name"] != "new" || !slices.Equal(files, found.Tree.Files) {
+		t.Fatalf("reload: %v, %v, %v", values, files, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unreachable")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ran a later elif: %v", err)
+	}
+}
+
+func TestEndToEndShellCancellation(t *testing.T) {
+	requireShell(t)
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "root.json", body: `{"$ref":[{"if":"echo ready > started; while :; do :; done","then":"missing.json"}]}`})
+	loader := NewLoader(Options{Condition: Shell{}})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() { _, err := loader.ReadTree(ctx, path); finished <- err }()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+			break
+		}
+		select {
+		case err := <-finished:
+			t.Fatalf("condition exited before cancellation: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case err := <-finished:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled shell returned %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancellation did not stop the condition")
+	}
+}
+
+func TestEndToEndScriptDepthLimit(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"$ref":"next.json"}`})
+	writeFile(t, fileFixture{dir: dir, name: "next.json", body: `{"$ref":{"if":"forbidden","then":"never.json"}}`})
+	l := NewLoader(Options{MaxRefDepth: 1, Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+		t.Fatal("condition ran beyond the reference depth limit")
+		return false, nil
+	})})
+	if _, err := l.ReadTree(t.Context(), path); !errors.Is(err, ErrRefDepth) {
+		t.Fatalf("read: %v", err)
+	}
+	if _, _, err := l.ResolveEdit(t.Context(), path, []string{"name"}); !errors.Is(err, ErrRefDepth) {
+		t.Fatalf("edit: %v", err)
+	}
+}
+
+func TestEndToEndRepeatedConditionField(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "root.json", body: `{"db":{"$ref":{"if":"first","i\u0066":"second","then":"live.json"}}}`})
+	writeFile(t, fileFixture{dir: dir, name: "live.json", body: `{"port":80}`})
+	calls := 0
+	l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+		calls++
+		return true, nil
+	})})
+	if tree, err := l.ReadTree(t.Context(), path); !errors.Is(err, ErrFoldCollision) || tree != nil || calls != 0 {
+		t.Errorf("read returned %v, %v after %d calls", tree, err, calls)
+	}
+	if owner, _, err := l.ResolveEdit(t.Context(), path, []string{"db", "port"}); !errors.Is(err, ErrFoldCollision) || owner != "" || calls != 0 {
+		t.Errorf("edit returned %s, %v after %d calls", owner, err, calls)
 	}
 }

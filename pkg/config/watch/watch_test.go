@@ -629,13 +629,13 @@ func TestEndToEndWatchConditionalRef(t *testing.T) {
 	path := filepath.Join(dir, "app.json")
 	first := filepath.Join(dir, "a.json")
 	second := filepath.Join(dir, "b.json")
-	const body = `{"$ref":{"env":"STAGE","cases":{"a":"a.json","b":"b.json"}}}`
+	const body = `{"$ref":{"if":"a","then":"a.json","elif":[{"if":"b","then":"b.json"}]}}`
 	writeFile(t, path, body)
 	writeFile(t, first, `{"name":"first"}`)
 	writeFile(t, second, `{"name":"second"}`)
 	var stage atomic.Value
 	stage.Store("a")
-	loader := config.NewLoader(config.Options{LookupEnv: func(string) (string, bool) { return stage.Load().(string), true }})
+	loader := config.NewLoader(config.Options{Condition: config.ConditionFunc(func(_ context.Context, script, dir string) (bool, error) { return stage.Load().(string) == script, nil })})
 	seen := newUpdates()
 	failures := make(chan error, updateBufferSize)
 	w := start(t.Context(), t, Options[appConfig]{

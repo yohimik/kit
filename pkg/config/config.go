@@ -94,8 +94,9 @@ type Options struct {
 	// ReadFile supplies input to the loader and defaults to os.ReadFile.
 	ReadFile func(path string) ([]byte, error)
 
-	// LookupEnv selects conditional references and defaults to os.LookupEnv.
-	LookupEnv func(string) (string, bool)
+	// Condition enables script references. Set it to Shell{} only for trusted
+	// configurations. The default rejects conditional references.
+	Condition Conditionx
 
 	// Formats replaces the default parser table when non-nil. The empty key defines a fallback
 	// parser.
@@ -112,7 +113,6 @@ func Default() Options {
 		MaxRefDepth: DefaultMaxRefDepth,
 		KeyDelim:    DefaultKeyDelim,
 		ReadFile:    os.ReadFile,
-		LookupEnv:   os.LookupEnv,
 		Formats:     DefaultFormats(),
 	}
 }
@@ -126,9 +126,6 @@ func (o Options) withDefaults() Options {
 	}
 	if o.KeyDelim == emptyDelimiter {
 		o.KeyDelim = DefaultKeyDelim
-	}
-	if o.LookupEnv == nil {
-		o.LookupEnv = os.LookupEnv
 	}
 	if o.ReadFile == nil {
 		o.ReadFile = os.ReadFile

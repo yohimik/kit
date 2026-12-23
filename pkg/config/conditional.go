@@ -1,56 +1,135 @@
 package config
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
 const (
-	referenceEnvKey            = "env"
-	referenceCasesKey          = "cases"
-	referenceDefaultKey        = "default"
-	invalidSelectorErrorFormat = "%w: expected env, nonempty cases and optional default"
-	invalidBranchErrorFormat   = "%w: each conditional branch must contain a path or a nonempty list of paths"
-	missingBranchErrorFormat   = "%w: no matching case or default for environment variable %q"
-	invalidVariableCharacters  = "=\x00"
+	referenceIfKey           = "if"
+	referenceThenKey         = "then"
+	referenceElifKey         = "elif"
+	referenceElseKey         = "else"
+	conditionPairSize        = 2
+	consumedClauseCount      = 1
+	invalidScriptByte        = 0
+	invalidConditionFormat   = "%w: expected a nonempty if script, then, optional elif list and optional else"
+	invalidBranchErrorFormat = "%w: each conditional branch must contain a path or a nonempty list of paths"
+	disabledConditionFormat  = "%w: script conditions require Options.Condition"
+	failedConditionFormat    = "%w: evaluating reference condition: %w"
+	missingBranchErrorFormat = "%w: no condition matched and no else branch was supplied"
 )
 
-// Only literal paths from the document can be followed. Never interpolate a
-// variable into a path, or include its value in a diagnostic.
-func (l *Loader) appendConditional(targets []string, selector map[string]any) ([]string, error) {
-	name, ok := selector[referenceEnvKey].(string)
-	if !ok || strings.TrimSpace(name) == emptyKey || strings.ContainsAny(name, invalidVariableCharacters) {
-		return nil, fmt.Errorf(invalidSelectorErrorFormat, ErrRefTarget)
+// Conditionx evaluates a script relative to the directory containing the reference.
+// Implementations must be safe for concurrent calls and respect cancellation.
+type Conditionx interface {
+	Evaluate(ctx context.Context, script, dir string) (bool, error)
+}
+
+// ConditionFunc adapts a function to Conditionx.
+type ConditionFunc func(ctx context.Context, script, dir string) (bool, error)
+
+// Evaluate calls the supplied function.
+func (f ConditionFunc) Evaluate(ctx context.Context, script, dir string) (bool, error) {
+	if f == nil {
+		return referenceAbsent, fmt.Errorf(disabledConditionFormat, ErrRefTarget)
 	}
+	return f(ctx, script, dir)
+}
+
+func validateCondition(selector map[string]any) error {
 	for key := range selector {
 		switch key {
-		case referenceEnvKey, referenceCasesKey, referenceDefaultKey:
+		case referenceIfKey, referenceThenKey, referenceElifKey, referenceElseKey:
 		default:
-			return nil, fmt.Errorf(invalidSelectorErrorFormat, ErrRefTarget)
+			return fmt.Errorf(invalidConditionFormat, ErrRefTarget)
 		}
 	}
-	cases, ok := selector[referenceCasesKey].(map[string]any)
-	if !ok || len(cases) == noEntries {
-		return nil, fmt.Errorf(invalidSelectorErrorFormat, ErrRefTarget)
+	if err := validateClause(selector); err != nil {
+		return err
 	}
-	for _, branch := range cases {
-		if !isValidBranch(branch) {
-			return nil, fmt.Errorf(invalidBranchErrorFormat, ErrRefTarget)
+	if raw, exists := selector[referenceElifKey]; exists {
+		clauses, ok := raw.([]any)
+		if !ok || len(clauses) == noEntries {
+			return fmt.Errorf(invalidConditionFormat, ErrRefTarget)
+		}
+		for _, item := range clauses {
+			clause, _ := item.(map[string]any)
+			if len(clause) != conditionPairSize {
+				return fmt.Errorf(invalidConditionFormat, ErrRefTarget)
+			}
+			if err := validateClause(clause); err != nil {
+				return err
+			}
 		}
 	}
-	fallback, hasDefault := selector[referenceDefaultKey]
-	if hasDefault && !isValidBranch(fallback) {
-		return nil, fmt.Errorf(invalidBranchErrorFormat, ErrRefTarget)
+	if fallback, exists := selector[referenceElseKey]; exists && !isValidBranch(fallback) {
+		return fmt.Errorf(invalidBranchErrorFormat, ErrRefTarget)
 	}
-	if value, isSet := l.opts.LookupEnv(name); isSet {
-		if branch, matches := cases[value]; matches {
-			return appendBranch(targets, branch), nil
+	return nil
+}
+
+func validateClause(clause map[string]any) error {
+	script, ok := clause[referenceIfKey].(string)
+	if !ok || strings.TrimSpace(script) == emptyKey || strings.IndexByte(script, invalidScriptByte) >= firstIndex {
+		return fmt.Errorf(invalidConditionFormat, ErrRefTarget)
+	}
+	if !isValidBranch(clause[referenceThenKey]) {
+		return fmt.Errorf(invalidBranchErrorFormat, ErrRefTarget)
+	}
+	return nil
+}
+
+func (r *refResolver) appendConditional(ctx context.Context, targets []string, selector map[string]any, file string) ([]string, error) {
+	evaluator := r.loader.opts.Condition
+	if evaluator == nil {
+		return nil, fmt.Errorf(disabledConditionFormat, ErrRefTarget)
+	}
+	if len(r.chain) >= r.loader.opts.MaxRefDepth {
+		return nil, ErrRefDepth
+	}
+	if raw := r.conditionJSON; raw != nil {
+		r.conditionJSON = nil
+		if r.loader.opts.Formats == nil || json.Valid(raw) {
+			if err := checkJSONSelector(json.NewDecoder(bytes.NewReader(raw))); err != nil {
+				return nil, err
+			}
 		}
 	}
-	if !hasDefault {
-		return nil, fmt.Errorf(missingBranchErrorFormat, ErrRefTarget, name)
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	return appendBranch(targets, fallback), nil
+	dir := filepath.Dir(file)
+	clauses, _ := selector[referenceElifKey].([]any)
+	clause := selector
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		matches, err := evaluator.Evaluate(ctx, clause[referenceIfKey].(string), dir)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			return nil, fmt.Errorf(failedConditionFormat, ErrRefTarget, err)
+		}
+		if matches {
+			return appendBranch(targets, clause[referenceThenKey]), nil
+		}
+		if len(clauses) == noEntries {
+			break
+		}
+		clause = clauses[firstIndex].(map[string]any)
+		clauses = clauses[consumedClauseCount:]
+	}
+	if fallback, exists := selector[referenceElseKey]; exists {
+		return appendBranch(targets, fallback), nil
+	}
+	return nil, fmt.Errorf(missingBranchErrorFormat, ErrRefTarget)
 }
 
 func isValidBranch(branch any) bool {
@@ -78,4 +157,35 @@ func appendBranch(targets []string, branch any) []string {
 		targets = append(targets, item.(string))
 	}
 	return targets
+}
+
+// Reject repeated condition fields before running any scripts.
+func checkJSONSelector(decoder *json.Decoder) error {
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	delimiter, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for decoder.More() {
+		if delimiter == jsonObjectOpen {
+			key, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			name := key.(string)
+			if _, exists := seen[name]; exists {
+				return ErrFoldCollision
+			}
+			seen[name] = struct{}{}
+		}
+		if err := checkJSONSelector(decoder); err != nil {
+			return err
+		}
+	}
+	_, err = decoder.Token()
+	return err
 }

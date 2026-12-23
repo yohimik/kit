@@ -26,8 +26,8 @@ const (
 	chainEntryFormat                 = "%s (%s)"
 	referenceAbsent                  = false
 	referencePresent                 = true
-	emptyTargetsErrorFormat          = "%s names no files: the list must hold at least one path"
-	invalidTargetErrorFormat         = "%s[%d] must name another config file"
+	emptyTargetsErrorFormat          = "%w (%s list must hold at least one path)"
+	invalidTargetErrorFormat         = "%w (invalid entry %s[%d])"
 	listTypeLabel                    = "a list"
 	scalarTypeLabel                  = "a single value"
 	documentRootErrorFormat          = "cannot read %s: the top level is not an object"
@@ -66,10 +66,11 @@ func (l *Loader) ReadTree(ctx context.Context, path string) (*Tree, error) {
 }
 
 type refResolver struct {
-	loader *Loader
-	log    Loggerx
-	chain  []refFrame
-	files  []string
+	loader        *Loader
+	log           Loggerx
+	chain         []refFrame
+	files         []string
+	conditionJSON []byte
 }
 
 type refFrame struct {
@@ -92,7 +93,19 @@ func (r *refResolver) readDocument(ctx context.Context, path string) (any, error
 		// Custom parsers may return shared trees.
 		doc = cloneValue(doc)
 	}
-	return r.resolveValue(ctx, doc, path, rootKeyPath)
+	if r.loader.opts.Condition == nil {
+		return r.resolveValue(ctx, doc, path, rootKeyPath)
+	}
+	// Keep each file's original bytes available until its first condition.
+	// Nested references must check their own document independently.
+	previous := r.conditionJSON
+	r.conditionJSON = nil
+	if source.format == jsonExtension {
+		r.conditionJSON = source.content
+	}
+	resolved, err := r.resolveValue(ctx, doc, path, rootKeyPath)
+	r.conditionJSON = previous
+	return resolved, err
 }
 
 func (r *refResolver) resolveValue(ctx context.Context, v any, file, label string) (any, error) {
@@ -153,7 +166,7 @@ func normalizeKeys(m map[any]any) map[string]any {
 }
 
 func (r *refResolver) resolveObject(ctx context.Context, node map[string]any, file, label string) (any, error) {
-	targets, isRef, err := r.loader.readRefTargets(node)
+	targets, isRef, err := r.readRefTargets(ctx, node, file)
 	if err != nil {
 		return nil, &KeyError{File: file, Key: formatObjectPath(label), Err: err}
 	}
@@ -330,7 +343,8 @@ func (r *refResolver) formatChain(last string) []string {
 	return append(parts, last)
 }
 
-func (l *Loader) readRefTargets(node map[string]any) ([]string, bool, error) {
+func (r *refResolver) readRefTargets(ctx context.Context, node map[string]any, file string) ([]string, bool, error) {
+	l := r.loader
 	raw, ok := node[l.opts.RefKey]
 	if !ok {
 		return nil, referenceAbsent, nil
@@ -342,24 +356,34 @@ func (l *Loader) readRefTargets(node map[string]any) ([]string, bool, error) {
 		}
 		return []string{value}, referencePresent, nil
 	case map[string]any:
-		targets, err := l.appendConditional(nil, value)
+		if err := validateCondition(value); err != nil {
+			return nil, referencePresent, err
+		}
+		targets, err := r.appendConditional(ctx, nil, value, file)
 		return targets, referencePresent, err
 	case []any:
 		if len(value) == noEntries {
-			return nil, referencePresent, fmt.Errorf(emptyTargetsErrorFormat, l.opts.RefKey)
+			return nil, referencePresent, fmt.Errorf(emptyTargetsErrorFormat, ErrRefTarget, l.opts.RefKey)
 		}
-		targets := make([]string, initialLength, len(value))
+		// Check the whole list before running a command with side effects.
 		for i, item := range value {
 			if selector, ok := item.(map[string]any); ok {
-				selected, err := l.appendConditional(targets, selector)
+				if err := validateCondition(selector); err != nil {
+					return nil, referencePresent, err
+				}
+			} else if !isReferencePath(item) {
+				return nil, referencePresent, fmt.Errorf(invalidTargetErrorFormat, ErrRefTarget, l.opts.RefKey, i)
+			}
+		}
+		targets := make([]string, initialLength, len(value))
+		for _, item := range value {
+			if selector, ok := item.(map[string]any); ok {
+				selected, err := r.appendConditional(ctx, targets, selector, file)
 				if err != nil {
 					return nil, referencePresent, err
 				}
 				targets = selected
 				continue
-			}
-			if !isReferencePath(item) {
-				return nil, referencePresent, fmt.Errorf(invalidTargetErrorFormat, l.opts.RefKey, i)
 			}
 			targets = append(targets, item.(string))
 		}

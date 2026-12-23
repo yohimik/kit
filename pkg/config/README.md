@@ -98,30 +98,57 @@ areas:
 `Tree.Files` is every file the tree was read from, in the order it was read. That is what a watch set is derived from,
 and what a program prints when someone asks where a setting came from.
 
-### Select files by environment
+### Select files with shell conditions
 
-Use an environment selector as a reference or as one entry in a list of references.
+Enable shell conditions only for trusted configuration files. Scripts run with the permissions of
+the calling process and can read or change other files. Discovery can evaluate scripts in parent
+directories, even when it ultimately chooses a different configuration.
+
+```go
+loader := config.NewLoader(config.Options{
+    Condition: config.Shell{Timeout: 2 * time.Second},
+})
+tree, err := loader.ReadTree(ctx, "app.yaml")
+```
+
+Use a condition as the value of `$ref` or as one entry in a list of references.
 
 ```yaml
 server:
   $ref:
-    - ./base.yaml
-    - env: DEPLOY_STAGE
-      cases:
-        production: [./shared.json, ./production.toml]
-        staging: ./staging.yaml
-        "": ./empty.yaml
-      default: ./local.yaml
+    if: '[ "$DEPLOY_STAGE" = production ]'
+    then: [./shared.json, ./production.toml]
+    elif:
+      - if: '[ "$DEPLOY_STAGE" = staging ]'
+        then: ./staging.yaml
+      - if: |
+          test -f ./preview.enabled || exit 1
+          [ "$PREVIEW" = yes ]
+        then: ./preview.yaml
+    else: ./local.yaml
 ```
 
-`env` names a variable. `cases` matches its value exactly, including case. An explicitly empty value matches
-`""`. An unset variable or an unmatched value selects `default`. Without a default, either returns `ErrRefTarget`.
-Each branch must name a file or a nonempty list of files. Quote YAML case names that could parse as booleans or numbers.
+The loader checks the branches before running any condition in the list. Each `then` or `else`
+names a file or a nonempty list of files. Quote single-line scripts so YAML reads them as strings.
 
-The loader validates the selector and opens only the selected files, in order. The variable can select only paths
-written in the document. `Tree.Files`, `ResolveEdit` and the watcher use the active branch. A merged edit remains ambiguous.
-The selector uses `os.LookupEnv` by default. Supply `Options.LookupEnv` to restrict the available variables or
-provide a stable snapshot for reads and edits. The selector and environment overrides are configured independently.
+- `if` runs first, followed by each `elif` in order. The first command to exit with status 0 selects
+  its `then` branch. Status 1 tries the next condition. Other exit statuses fail the load.
+- If nothing matches, the loader uses `else`. Omitting `else` makes an unmatched condition an
+  `ErrRefTarget` error. A loader without a condition evaluator also returns `ErrRefTarget`.
+- Each test runs in a separate `sh -c` process in the directory of the file containing the reference.
+  Only the exit status selects a branch. The loader discards stdout and stderr.
+- `Shell.Path` defaults to `sh` on PATH. On Windows, install a POSIX shell and supply its path if
+  necessary. `Shell.Env` defaults to the process environment. Set it to a slice of `KEY=value` strings
+  to pass a specific environment. Flag and file overrides do not populate it.
+- `Shell.Timeout` defaults to five seconds per command. Use a context deadline to bound the entire
+  load. Cancellation stops the shell and, on Unix, its process group. Keep scripts in the foreground.
+
+`Tree.Files`, `ResolveEdit` and the watcher use the chosen files. A merged edit remains ambiguous.
+Reads, edit resolution and reloads can run the same condition again. Keep conditions repeatable.
+Use `config.ConditionFunc` to supply a test evaluator without starting a process.
+
+This replaces the earlier `env`, `cases` and `default` form and removes `Options.LookupEnv`.
+Environment overrides for ordinary settings still use `EnvBinding`.
 
 ## Decoding
 
@@ -238,9 +265,9 @@ is opened, when the edit is prepared and again when it is committed, and a file 
 `ResolveEdit` follows references at the document root and inside local overrides. It returns
 `ErrRefCycle` if the path loops and `ErrRefDepth` if it exceeds `MaxRefDepth`.
 Before following a reference, it checks the original JSON or YAML for duplicate keys along the
-selected path. Repeated case names in a JSON environment selector return `ErrFoldCollision`.
-Case names such as `live` and `LIVE` remain distinct. `ResolveEdit` refuses to follow a reference
-from a multi-document YAML stream.
+selected path. Repeated fields in a JSON condition return `ErrFoldCollision` before the command runs.
+An edit to a local override skips the condition. `ResolveEdit` refuses to follow a reference from a
+multi-document YAML stream.
 
 If `Options.Formats` replaces a parser, `ResolveEdit` uses that parser to locate references.
 The parser must reject ambiguous keys in its own syntax. `ApplyEdits` still writes only JSON and YAML.
@@ -310,7 +337,8 @@ previous value and watch set stay active. Callbacks run serially and must not ca
 Pass `watch.Watcherx[T]` to consumers of the live value. A load that starts with no files creates no filesystem
 watcher or persistent worker. If a successful reload drops the last file, the watcher releases its filesystem
 resources and workers. The last value stays available and `Done` closes on cancellation or `Close`.
-Changes to the process environment alone produce no file events. A file reload evaluates selectors again.
+A reload evaluates the conditions again. Changes to the process environment or to files read only
+by scripts do not trigger a reload. Only the files reported by the loader are watched.
 
 ## Performance
 
@@ -323,6 +351,8 @@ dispat exec compare --for space:pkg --in pkg:config
 ```
 
 The fixtures use in-memory files except for directory discovery and writes.
+`BenchmarkShellCondition` includes starting the shell. `BenchmarkReadSettings` uses an injected
+condition to measure the loader separately.
 `BenchmarkResolveEdit` measures reference lookup in JSON and YAML, both in a small document
 and beside an unrelated list of 2,001 numbers. `BenchmarkApplyEdits` includes the backup and file replacement.
 The [comparison suite](benchmarks) measures JSON loading and decoding against Viper and Koanf.

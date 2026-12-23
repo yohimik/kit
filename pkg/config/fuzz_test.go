@@ -79,7 +79,7 @@ func FuzzRefTargets(f *testing.F) {
 	f.Add(`{"$ref": ["./a.json", 7]}`)
 	f.Add(`{"a": 1}`)
 
-	l := NewLoader(Options{})
+	resolver := refResolver{loader: NewLoader(Options{})}
 	f.Fuzz(func(t *testing.T, body string) {
 		doc, err := unmarshalJSON([]byte(body))
 		if err != nil {
@@ -89,7 +89,7 @@ func FuzzRefTargets(f *testing.F) {
 		if !ok {
 			return
 		}
-		targets, isRef, err := l.readRefTargets(node)
+		targets, isRef, err := resolver.readRefTargets(t.Context(), node, "app.json")
 		switch {
 		case err != nil:
 			if !isRef {

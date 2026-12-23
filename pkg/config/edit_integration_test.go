@@ -264,7 +264,6 @@ func TestEndToEndAmbiguousNumericOwner(t *testing.T) {
 }
 
 func TestEndToEndDuplicateReferenceOwners(t *testing.T) {
-	t.Setenv("KIT_STAGE", "live")
 	for _, tc := range []struct {
 		name, body, key string
 	}{
@@ -273,7 +272,7 @@ func TestEndToEndDuplicateReferenceOwners(t *testing.T) {
 		{"case.json", `{"db":{"$REF":"a.json","$ref":"b.json"}}`, "db"},
 		{"different.json", `{"db":{},"DB2":{"$ref":"a.json"},"DB2":{"$ref":"b.json"}}`, "db2"},
 		{"escaped.json", `{"db":{"$ref":"a.json","$r\u0065f":"b.json"}}`, "db"},
-		{"selector.json", `{"db":{"$ref":[{"env":"KIT_STAGE","cases":{"live":"a.json","live":"b.json"}}]}}`, "db"},
+		{"selector.json", `{"db":{"$ref":[{"if":"true","then":"a.json","then":"b.json"}]}}`, "db"},
 		{"numeric.yaml", "42: {$ref: a.json}\n0x2a: {$ref: b.json}\n", "42"},
 		{"merged.yaml", "defaults: &source {42: {$ref: a.json}, 0x2a: {$ref: b.json}}\n<<: [*source]\n", "42"},
 		{"stream.yaml", "db: {$ref: a.json}\n---\ndb: {$ref: b.json}\n", "db"},
@@ -285,6 +284,10 @@ func TestEndToEndDuplicateReferenceOwners(t *testing.T) {
 				writeFile(t, fileFixture{dir: dir, name: name, body: `{"port":80}`})
 			}
 			for _, opts := range []Options{{}, Default()} {
+				opts.Condition = ConditionFunc(func(context.Context, string, string) (bool, error) {
+					t.Fatal("ran a condition before checking for duplicate keys")
+					return false, nil
+				})
 				l := NewLoader(opts)
 				target, keys, err := l.ResolveEdit(t.Context(), root, []string{tc.key, "port"})
 				if err == nil || target != "" || keys != nil {
@@ -329,18 +332,17 @@ func TestEndToEndLiteralKeyConflictsWithYAMLNumber(t *testing.T) {
 }
 
 func TestEndToEndReferencedAliasesAndSelectors(t *testing.T) {
-	t.Setenv("KIT_STAGE", "live")
 	dir := t.TempDir()
 	target := writeFile(t, fileFixture{dir: dir, name: "live.json", body: `{"port":80}`})
 	for _, tc := range []struct{ name, body string }{
 		{"alias.yml", "defaults: &source {$ref: live.json}\ndb: *source\n"},
 		{"inherited.yml", "defaults: &source {$ref: live.json}\ndb: {<<: *source}\n"},
-		{"selector.json", `{"db":{"$ref":[{"env":"KIT_STAGE","cases":{"live":["live.json"],"LIVE":"other.json"}}]}}`},
+		{"selector.json", `{"db":{"$ref":[{"if":"true","then":["live.json"],"else":"other.json"}]}}`},
 	} {
 		path := writeFile(t, fileFixture{dir: dir, name: tc.name, body: tc.body})
 		keys := []string{"db", "port"}
 		var reads []string
-		l := NewLoader(Options{ReadFile: func(file string) ([]byte, error) {
+		l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil }), ReadFile: func(file string) ([]byte, error) {
 			reads = append(reads, file)
 			return os.ReadFile(file)
 		}})
