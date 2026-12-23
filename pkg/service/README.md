@@ -72,6 +72,9 @@ A `worker.json` file can contain both logger settings and application settings.
 - Without an injected logger, `Load` applies the `logger` section to `LogConfig`. Use a lower-case level,
   a `json` or `text` format, a nonnegative event count and a duration such as `250ms`.
   Unset fields keep the program defaults. The service clock supplies timestamps unless `LogConfig.Now` is set.
+- Set `logger.level` to `fatal` to record only fatal events. Set `logger.omitStack` to `true` to skip automatic
+  [error traces](../logger#log-failures). Use `worker.Logger().Log(logger.LevelFatal, "stopping", logger.Err(err))`
+  and return to let deferred shutdown run. The `Fatal` shortcut exits immediately after flushing the logger.
 - An explicit `Options.Logger` takes precedence over an inherited logger. Either one keeps its own configuration
   and is available before `Load`. Otherwise the service starts silent. Contexts obtained before `Load` retain their original logger.
 - If the file, environment or logger settings are invalid, `Load` returns the cause. It reports `service.load.failed`

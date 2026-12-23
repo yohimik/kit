@@ -79,6 +79,7 @@ func TestEndToEndThresholds(t *testing.T) {
 			log.Info("info")
 			log.Warn("warn")
 			log.Error("error")
+			log.Log(logger.LevelFatal, "fatal")
 			log.Log(logger.LevelDisabled, "disabled")
 			log.Log(logger.Level(-99), "invalid")
 			events := readEvents(t, &out)

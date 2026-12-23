@@ -15,6 +15,7 @@ const (
 	loggerKey             = "logger"
 	levelKey              = "level"
 	formatKey             = "format"
+	omitStackKey          = "omitstack"
 	batchSizeKey          = "batchsize"
 	flushIntervalKey      = "flushinterval"
 	invalidIntervalType   = "a duration such as 250ms"
@@ -127,6 +128,7 @@ func readLogConfig(values map[string]any, cfg logger.Config) (logger.Config, err
 		return cfg, nil
 	}
 	err := config.DecodeObject(section, loggerKey, config.Fields{
+		omitStackKey: config.Bool(&cfg.OmitStack),
 		levelKey: func(value any, at string) error {
 			name, err := config.WeakString(value, at)
 			if err != nil {

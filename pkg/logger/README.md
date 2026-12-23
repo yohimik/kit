@@ -20,9 +20,45 @@ api.Info("listening", logger.Int("port", 8080))
 {"level":"info","time":"2026-01-02T03:04:05Z","message":"listening","service":"api","port":8080}
 ```
 
-Use `Trace`, `Debug`, `Info`, `Warn` and `Error` in increasing order of severity.
+Levels in increasing order of severity are `trace`, `debug`, `info`, `warn`, `error` and `fatal`.
 Use `Log(level, message, fields...)` when the level varies. `LevelDisabled` turns logging off.
 Check `IsEnabled` before computing expensive fields. Disabled events skip the clock, transform, formatter and writer.
+
+## Log failures
+
+Pass `logger.Err(err)` to `Error` or `Fatal` to include the error message and a `stack` field.
+By default the trace starts at the logging call. Use `logger.WithStack` where the failure occurs
+to preserve that location when another function logs the error.
+
+```go
+func readSettings(path string) ([]byte, error) {
+    contents, err := os.ReadFile(path)
+    return contents, logger.WithStack(err)
+}
+
+func checkSettings(log *logger.Logger, path string) error {
+    contents, err := readSettings(path)
+    if err != nil {
+        log.Error("cannot read settings", logger.Err(err))
+        return err
+    }
+    log.Info("read settings", logger.Int("bytes", len(contents)))
+    return nil
+}
+```
+
+- `WithStack` preserves `errors.Is` and `errors.As` and returns nil for a nil error.
+  The logger looks for the first captured trace among up to 64 errors, including wrapped and joined causes.
+- Each trace contains up to 32 frames with function names, file names and line numbers.
+  JSON and text escape line breaks so each event stays on one line.
+- Only error and fatal events with a non-nil error in the final `error` field get an automatic trace.
+  An explicit `stack` field takes precedence. Transforms can remove or replace the trace before formatting.
+  Set `OmitStack: true` to skip automatic traces when source locations are sensitive or errors are frequent.
+
+**`log.Fatal("cannot start", logger.Err(err))` flushes the logger and exits with status 1.**
+It exits even when logging is disabled. Go skips deferred cleanup. Reserve this shortcut for application entry points.
+Use `log.Log(logger.LevelFatal, "cannot start", logger.Err(err))` to record the same severity and return normally.
+This form follows the usual batching rules, so call `Flush` or [stop the service](../service) before exiting.
 
 ## Batch writes
 
@@ -110,12 +146,14 @@ Hooks must support concurrent calls. A timed flush runs its error hook on the ti
 
 Accept `logger.Loggerx` when you only need `IsEnabled(logger.Level) bool` and `Log(logger.Level, string, ...logger.Field)`.
 Use `logger.Wrap(backend)` for child loggers and level shortcuts. The backend receives inherited fields first, followed by
-event fields. Copy fields you need to keep after the call. The [examples](example_test.go) use both a custom backend and the default encoder.
+event fields and any automatic trace. Its `Log` method should return normally at every level so `Fatal` can flush it.
+Copy fields you need to keep after the call. The [examples](example_test.go) use both a custom backend and the default encoder.
 
 ## Performance
 
 Run the package benchmarks and [JSON comparison](benchmarks) from the repository root.
 `BenchmarkBatch` compares immediate output and batches of 64 events with the same fields and `io.Discard`.
+`BenchmarkErrorStack` measures logging with traces omitted, captured at the logging call or already attached to the error.
 Use a representative writer to measure the cost of output in your application.
 
 ```sh

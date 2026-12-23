@@ -4,6 +4,7 @@ package logger
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 )
@@ -17,16 +18,19 @@ const (
 	LevelInfo
 	LevelWarn
 	LevelError
+	LevelFatal
 	LevelDisabled
 )
 
 const (
-	invalidLevelMessage = "logger: expected trace, debug, info, warn, error or disabled"
+	invalidLevelMessage = "logger: expected trace, debug, info, warn, error, fatal or disabled"
 	traceName           = "trace"
 	debugName           = "debug"
 	infoName            = "info"
 	warnName            = "warn"
 	errorName           = "error"
+	fatalName           = "fatal"
+	fatalExitCode       = 1
 	disabledName        = "disabled"
 	unknownPrefix       = "level("
 	unknownSuffix       = ")"
@@ -47,6 +51,8 @@ func (level Level) String() string {
 		return warnName
 	case LevelError:
 		return errorName
+	case LevelFatal:
+		return fatalName
 	case LevelDisabled:
 		return disabledName
 	}
@@ -62,8 +68,9 @@ type Loggerx interface {
 
 // Logger adds child fields and level shortcuts to a backend. Its zero value is silent.
 type Logger struct {
-	backend Loggerx
-	fields  []Field
+	backend   Loggerx
+	fields    []Field
+	omitStack bool
 }
 
 // Wrap gives an application logger the same API as New. A nil backend disables logging.
@@ -82,7 +89,7 @@ func Nop() *Logger { return &Logger{} }
 
 // IsEnabled reports whether the backend accepts events at level.
 func (l *Logger) IsEnabled(level Level) bool {
-	return l != nil && l.backend != nil && level >= LevelTrace && level <= LevelError && l.backend.IsEnabled(level)
+	return l != nil && l.backend != nil && level >= LevelTrace && level <= LevelFatal && l.backend.IsEnabled(level)
 }
 
 // With returns a child with a snapshot of the supplied fields. Values are shallow copies.
@@ -90,23 +97,30 @@ func (l *Logger) With(fields ...Field) *Logger {
 	if l == nil || len(fields) == noFields || l.backend == nil {
 		return l
 	}
-	return &Logger{backend: l.backend, fields: slices.Concat(l.fields, fields)}
+	child := *l
+	child.fields = slices.Concat(l.fields, fields)
+	return &child
 }
 
-// Log writes one event. The backend sees inherited fields before event fields.
+// Log writes one event without exiting, even at LevelFatal.
 func (l *Logger) Log(level Level, message string, fields ...Field) {
+	l.log(level, message, fields)
+}
+
+func (l *Logger) log(level Level, message string, fields []Field) {
 	if !l.IsEnabled(level) {
 		return
 	}
-	if len(l.fields) == noFields {
-		l.backend.Log(level, message, fields...)
-		return
+	switch {
+	case len(fields) == noFields:
+		fields = l.fields
+	case len(l.fields) != noFields:
+		fields = slices.Concat(l.fields, fields)
 	}
-	if len(fields) == noFields {
-		l.backend.Log(level, message, l.fields...)
-		return
+	if level >= LevelError && !l.omitStack {
+		fields = appendErrorStack(fields)
 	}
-	l.backend.Log(level, message, slices.Concat(l.fields, fields)...)
+	l.backend.Log(level, message, fields...)
 }
 
 // Trace records one operation.
@@ -121,8 +135,16 @@ func (l *Logger) Info(message string, fields ...Field) { l.Log(LevelInfo, messag
 // Warn records a recoverable condition.
 func (l *Logger) Warn(message string, fields ...Field) { l.Log(LevelWarn, message, fields...) }
 
-// Error records a failure.
-func (l *Logger) Error(message string, fields ...Field) { l.Log(LevelError, message, fields...) }
+// Error records a failure. Include Err(err) to attach a stack trace.
+func (l *Logger) Error(message string, fields ...Field) { l.log(LevelError, message, fields) }
+
+// Fatal records a failure, flushes the backend and exits with status 1.
+// It exits even if logging is disabled. Deferred functions do not run.
+func (l *Logger) Fatal(message string, fields ...Field) {
+	l.log(LevelFatal, message, fields)
+	_ = l.Flush() // The recorder reports write failures through OnError.
+	os.Exit(fatalExitCode)
+}
 
 type loggerKey struct{}
 

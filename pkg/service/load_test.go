@@ -140,6 +140,7 @@ func TestEndToEndInvalidLoggerSettings(t *testing.T) {
 		`{"logger":{"level":"private"}}`,
 		`{"logger":{"level":[]}}`,
 		`{"logger":{"format":"private"}}`,
+		`{"logger":{"omitStack":"private"}}`,
 		`{"logger":{"batchSize":-1}}`,
 		`{"logger":{"batchSize":true}}`,
 		`{"logger":{"flushInterval":"private"}}`,
@@ -274,6 +275,36 @@ func TestEndToEndInvalidLoggerDefaults(t *testing.T) {
 	defer s.Stop()
 	if err := s.Load(); err == nil || !strings.Contains(out.String(), "service.load.failed") || !strings.Contains(out.String(), `"service":"worker"`) {
 		t.Fatalf("invalid defaults: %v, output %q", err, out.String())
+	}
+}
+
+func TestEndToEndFatalSettings(t *testing.T) {
+	for _, omit := range []string{"true", "false"} {
+		t.Run(omit, func(t *testing.T) {
+			var out bytes.Buffer
+			s := service.New(service.Options{
+				Name: "worker", LogConfig: logger.Config{Output: &out, OmitStack: omit == "false", BatchSize: 8},
+				Sources: config.Sources{Environment: config.EnvBinding{
+					Prefix: "APP_", Keys: []string{"logger.level", "logger.omitStack"},
+					Environ: []string{"APP_LOGGER_LEVEL=fatal", "APP_LOGGER_OMITSTACK=" + omit},
+				}},
+			})
+			defer s.Stop()
+			if err := s.Load(); err != nil {
+				t.Fatal(err)
+			}
+			log := logger.GetLogger(s.Context())
+			log.Error("filtered", logger.Err(errors.New("ignored")))
+			log.Log(logger.LevelFatal, "stopping", logger.Err(errors.New("failed")))
+			s.Stop()
+			var event struct{ Level, Service, Error, Stack string }
+			if err := json.Unmarshal(out.Bytes(), &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Level != "fatal" || event.Service != "worker" || event.Error != "failed" || (event.Stack == "") != (omit == "true") {
+				t.Fatalf("unexpected fatal event %+v", event)
+			}
+		})
 	}
 }
 
