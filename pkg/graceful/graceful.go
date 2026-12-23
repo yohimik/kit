@@ -60,12 +60,18 @@ func Subscribe(ctx context.Context) *Subscription {
 	return newSubscription(ctx, signals, func() { signal.Stop(signals) })
 }
 
+// Options supplies a caller-owned signal source. A nil channel waits for
+// cancellation or Close without installing OS handlers.
+type Options struct {
+	Signals <-chan os.Signal
+}
+
 // NewSubscription listens on a caller-owned channel without registering OS
 // handlers. Tests can send os.Interrupt and syscall.SIGTERM directly.
 // Closing the input ends the subscription. Other signals are ignored.
 // An already canceled context leaves queued signals untouched.
-func NewSubscription(ctx context.Context, signals <-chan os.Signal) *Subscription {
-	return newSubscription(ctx, signals, nil)
+func NewSubscription(ctx context.Context, opts Options) *Subscription {
+	return newSubscription(ctx, opts.Signals, nil)
 }
 
 func newSubscription(ctx context.Context, signals <-chan os.Signal, unregister func()) *Subscription {
@@ -184,7 +190,7 @@ func (s *Subscription) registerHandler(current *stage, handler func()) {
 	case <-s.done:
 	default:
 		if current.handlers == nil {
-			current.handlers = new(pubsub.Static)
+			current.handlers = pubsub.NewStatic(pubsub.StaticOptions{})
 		}
 		current.handlers.RegisterHandler(pubsub.HandlerFunc(func(ctx context.Context) (context.Context, error) {
 			handler()

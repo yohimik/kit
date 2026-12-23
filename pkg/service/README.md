@@ -46,7 +46,7 @@ worker := &Worker{Service: service.NewWithContext(ctx, service.Options{
             Keys:   []string{"logger.level", "logger.batchSize", "server.port"},
         },
     },
-    LogConfig: logger.Config{Output: os.Stdout},
+    LogConfig: logger.Options{Output: os.Stdout},
 })}
 defer worker.Stop()
 if err := worker.Load(); err != nil {

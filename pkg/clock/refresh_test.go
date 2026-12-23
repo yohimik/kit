@@ -9,7 +9,7 @@ import (
 // Simulate the timer callback once per operation so the average cannot
 // round a rare allocation down to zero. Include the timer reset.
 func BenchmarkCachedRefresh(b *testing.B) {
-	cache, err := NewCached(b.Context(), time.Hour)
+	cache, err := NewCached(b.Context(), CachedOptions{Interval: time.Hour})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestEndToEndSampleRange(t *testing.T) {
 }
 
 func TestEndToEndLateExpiry(t *testing.T) {
-	cache, err := NewCached(t.Context(), time.Hour)
+	cache, err := NewCached(t.Context(), CachedOptions{Interval: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}

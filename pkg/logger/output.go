@@ -46,9 +46,9 @@ type Transformx interface {
 	Transform(Record) Record
 }
 
-// Config selects a destination and encoding. The zero value writes JSON
+// Options selects a destination and encoding. The zero value writes JSON
 // at info and above to standard error. Hooks must support concurrent calls.
-type Config struct {
+type Options struct {
 	Level     Level
 	Format    Format
 	Output    io.Writer
@@ -64,8 +64,11 @@ type Config struct {
 	FlushInterval time.Duration
 }
 
+// Config is the original name for Options.
+type Config = Options
+
 // New validates cfg and returns a logger. The caller owns the output.
-func New(cfg Config) (*Logger, error) {
+func New(cfg Options) (*Logger, error) {
 	if cfg.Level < LevelTrace || cfg.Level > LevelDisabled {
 		return nil, fmt.Errorf(invalidLevelFormat, cfg.Level)
 	}
@@ -90,7 +93,7 @@ func New(cfg Config) (*Logger, error) {
 		return nil, err
 	}
 	r.encode = encode
-	return &Logger{backend: r, omitStack: cfg.OmitStack}, nil
+	return &Logger{opts: WrapOptions{Backend: r}, omitStack: cfg.OmitStack}, nil
 }
 
 func reportFailure(error) {
@@ -98,7 +101,7 @@ func reportFailure(error) {
 }
 
 type recorder struct {
-	cfg    Config
+	cfg    Options
 	encode func(Record)
 	mu     sync.Mutex
 	batch  []byte

@@ -25,8 +25,8 @@ func newFlags() *pflag.FlagSet {
 
 func TestOnlyChanged(t *testing.T) {
 	fs := newFlags()
-	bound := bindings.Bind(fs)
-	if bindings.Overrides(nil) != nil || bindings.Bind(nil).Overrides() != nil || bindings.Overrides(fs) != nil || bound.Overrides() != nil {
+	bound := bindings.Bind(BoundOptions{FlagSet: fs})
+	if bindings.Overrides(nil) != nil || bindings.Bind(BoundOptions{}).Overrides() != nil || bindings.Overrides(fs) != nil || bound.Overrides() != nil {
 		t.Fatal("defaults produced overrides")
 	}
 	if err := fs.Parse([]string{"--other=1"}); err != nil {
@@ -51,7 +51,7 @@ func BenchmarkOverrides(b *testing.B) {
 		if err := fs.Parse(args); err != nil {
 			b.Fatal(err)
 		}
-		bound := bindings.Bind(fs)
+		bound := bindings.Bind(BoundOptions{FlagSet: fs})
 		b.Run(name+"/lookup", func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
@@ -70,11 +70,11 @@ func BenchmarkOverrides(b *testing.B) {
 func TestEndToEndRebindAfterRegistration(t *testing.T) {
 	fs := pflag.NewFlagSet("backend", pflag.ContinueOnError)
 	names := Bindings{"backend.port": "port", "backend.tags": "tags"}
-	old := names.Bind(fs)
+	old := names.Bind(BoundOptions{FlagSet: fs})
 	fs.Int("port", 80, "")
 	fs.StringSlice("tags", []string{"default"}, "")
-	bound := names.Bind(fs)
-	if names.Bind(nil).Overrides() != nil || names.Overrides(nil) != nil || bound.Overrides() != nil || names.Overrides(fs) != nil {
+	bound := names.Bind(BoundOptions{FlagSet: fs})
+	if names.Bind(BoundOptions{}).Overrides() != nil || names.Overrides(nil) != nil || bound.Overrides() != nil || names.Overrides(fs) != nil {
 		t.Fatal("unparsed defaults leaked into overrides")
 	}
 	if err := fs.Parse([]string{"--port=0", "--tags="}); err != nil {

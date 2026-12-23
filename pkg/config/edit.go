@@ -88,7 +88,7 @@ type Edit struct {
 // ApplyEdits writes one backup for the batch. JSON preserves surrounding bytes.
 // YAML is re-encoded and TOML returns ErrTOMLEdit.
 func ApplyEdits(ctx context.Context, path string, edits []Edit) error {
-	p, err := PrepareEdits(ctx, path, edits)
+	p, err := PrepareEdits(ctx, PrepareOptions{Path: path, Edits: edits})
 	if err != nil {
 		return err
 	}
@@ -108,9 +108,16 @@ type PreparedEdit struct {
 	log         Loggerx
 }
 
+// PrepareOptions selects a file and an ordered batch of edits to preview.
+type PrepareOptions struct {
+	Path  string
+	Edits []Edit
+}
+
 // PrepareEdits renders every edit against the file's current bytes without
 // writing anything — the validating half of ApplyEdits.
-func PrepareEdits(ctx context.Context, path string, edits []Edit) (*PreparedEdit, error) {
+func PrepareEdits(ctx context.Context, opts PrepareOptions) (*PreparedEdit, error) {
+	path, edits := opts.Path, opts.Edits
 	if err := contextError(ctx); err != nil {
 		return nil, err
 	}

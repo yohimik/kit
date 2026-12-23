@@ -22,6 +22,13 @@ parser table, environment lookup or logger. Pass `TreeReaderx` to code that only
 to code that combines several sources. `Loaderx` includes discovery, editing and decoding. `Treex` renders or clones a tree,
 `Optionsx` supplies rendering options and `PreparedEditx` commits an edit.
 
+Use `NewEnvBinding(EnvBindingOptions{...})`, `NewShell(ShellOptions{...})` and
+`NewCgroupShell(CgroupShellOptions{...})` to copy the supplied key or environment slices.
+An omitted environment inherits the process environment. An explicit empty slice stays empty.
+`NewTree(TreeOptions{Root: values, Files: files})` copies a parsed tree and its source list.
+It preserves the distinction between omitted and explicitly empty inputs.
+Direct struct literals remain available for caller-owned inputs.
+
 ```go
 l := config.NewLoader(config.Options{})
 
@@ -359,7 +366,8 @@ must have at most one case-insensitive match. If several keys match, the writer 
 before writing a backup or changing the file. The 16 MiB limit applies to both the input and the rendered result.
 Replacing a YAML value keeps its anchor and comments. An edit that would leave an unresolved alias fails before writing.
 
-`PrepareEdits` lets callers preview whether a batch can be rendered. Before writing the backup, `Commit`
+`PrepareEdits(ctx, config.PrepareOptions{Path: file, Edits: edits})` lets callers preview whether
+a batch can be rendered. Before writing the backup, `Commit`
 checks that the file still exists with the original contents and permissions. Serialize writers across the
 whole operation. Another writer can change the file between that check and the final rename.
 

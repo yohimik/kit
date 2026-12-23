@@ -7,6 +7,10 @@ Run handlers synchronously in registration order. Import `github.com/yohimik/kit
 | One event | `Static` | `Dynamic` |
 | Several events by key | `StaticPool` | `DynamicPool` |
 
+Each event and pool has a ready-to-use zero value. To construct one explicitly, pass the matching
+options struct to `NewStatic`, `NewDynamic`, `NewStaticPool` or `NewDynamicPool`. The options are
+currently empty. Each call creates an independent set of registrations.
+
 ## Pass context between handlers
 
 Implement `pubsub.Handlerx` (also named `Handler`) on an object or convert a function with `pubsub.HandlerFunc(fn)`.
@@ -31,8 +35,8 @@ func register(ready pubsub.Staticx) {
 ```
 
 ```go
-var ready pubsub.Static
-register(&ready)
+ready := pubsub.NewStatic(pubsub.StaticOptions{})
+register(ready)
 updated, err := ready.Trigger(ctx)
 if err != nil {
     return err
@@ -58,7 +62,7 @@ Use a pool when event keys select different handler lists. Pass the caller's con
 The key selects the list. Put request values in the context.
 
 ```go
-var pool pubsub.DynamicPool
+pool := pubsub.NewDynamicPool(pubsub.DynamicPoolOptions{})
 var refresh pubsub.HandlerFunc = func(ctx context.Context) (context.Context, error) {
     return ctx, refreshWorkers(ctx)
 }

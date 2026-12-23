@@ -41,25 +41,30 @@ type Cached struct {
 	current    atomic.Uint64
 	lastSample time.Time
 	mu         sync.Mutex
-	interval   time.Duration
+	opts       CachedOptions
 	ctx        context.Context
 	timer      *time.Timer
 	stopClose  func() bool
 }
 
+// CachedOptions sets the lifetime of a cached sample.
+type CachedOptions struct {
+	Interval time.Duration
+}
+
 // NewCached takes the first sample immediately. Refreshes stop when ctx is
 // canceled or Close returns. The interval must be positive.
-func NewCached(ctx context.Context, interval time.Duration) (*Cached, error) {
-	if interval <= zeroDuration {
-		return nil, fmt.Errorf(intervalErrorFormat, interval)
+func NewCached(ctx context.Context, opts CachedOptions) (*Cached, error) {
+	if opts.Interval <= zeroDuration {
+		return nil, fmt.Errorf(intervalErrorFormat, opts.Interval)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	c := &Cached{ctx: ctx, interval: interval}
+	c := &Cached{ctx: ctx, opts: opts}
 	c.publish(time.Now())
 	// Expiration only invalidates the fast path. An idle cache never rearms itself.
-	c.timer = time.AfterFunc(interval, c.expire)
+	c.timer = time.AfterFunc(opts.Interval, c.expire)
 	c.mu.Lock()
 	c.stopClose = context.AfterFunc(ctx, c.Close)
 	c.mu.Unlock()
@@ -116,7 +121,7 @@ func (c *Cached) refresh() time.Time {
 		return c.lastSample
 	}
 	c.publish(time.Now())
-	c.timer.Reset(c.interval)
+	c.timer.Reset(c.opts.Interval)
 	return c.lastSample
 }
 

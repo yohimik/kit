@@ -68,20 +68,25 @@ type Loggerx interface {
 
 // Logger adds child fields and level shortcuts to a backend. Its zero value is silent.
 type Logger struct {
-	backend   Loggerx
+	opts      WrapOptions
 	fields    []Field
 	omitStack bool
 }
 
+// WrapOptions supplies a backend for an application logger.
+type WrapOptions struct {
+	Backend Loggerx
+}
+
 // Wrap gives an application logger the same API as New. A nil backend disables logging.
-func Wrap(backend Loggerx) *Logger {
-	if log, ok := backend.(*Logger); ok {
+func Wrap(opts WrapOptions) *Logger {
+	if log, ok := opts.Backend.(*Logger); ok {
 		if log == nil {
 			return Nop()
 		}
 		return log
 	}
-	return &Logger{backend: backend}
+	return &Logger{opts: opts}
 }
 
 // Nop returns a logger that disables every level.
@@ -89,12 +94,12 @@ func Nop() *Logger { return &Logger{} }
 
 // IsEnabled reports whether the backend accepts events at level.
 func (l *Logger) IsEnabled(level Level) bool {
-	return l != nil && l.backend != nil && level >= LevelTrace && level <= LevelFatal && l.backend.IsEnabled(level)
+	return l != nil && l.opts.Backend != nil && level >= LevelTrace && level <= LevelFatal && l.opts.Backend.IsEnabled(level)
 }
 
 // With returns a child with a snapshot of the supplied fields. Values are shallow copies.
 func (l *Logger) With(fields ...Field) *Logger {
-	if l == nil || len(fields) == noFields || l.backend == nil {
+	if l == nil || len(fields) == noFields || l.opts.Backend == nil {
 		return l
 	}
 	child := *l
@@ -120,7 +125,7 @@ func (l *Logger) log(level Level, message string, fields []Field) {
 	if level >= LevelError && !l.omitStack {
 		fields = appendErrorStack(fields)
 	}
-	l.backend.Log(level, message, fields...)
+	l.opts.Backend.Log(level, message, fields...)
 }
 
 // Trace records one operation.
@@ -150,7 +155,7 @@ type loggerKey struct{}
 
 // WithLogger returns a derived context. A nil logger masks any inherited logger.
 func WithLogger(ctx context.Context, log Loggerx) context.Context {
-	return context.WithValue(ctx, loggerKey{}, Wrap(log))
+	return context.WithValue(ctx, loggerKey{}, Wrap(WrapOptions{Backend: log}))
 }
 
 // LookupLogger distinguishes an absent logger from explicitly disabled logging.
@@ -165,7 +170,7 @@ func LookupLogger(ctx context.Context) (*Logger, bool) {
 var rootLogger = newRootLogger()
 
 func newRootLogger() *Logger {
-	log, err := New(Config{})
+	log, err := New(Options{})
 	if err != nil {
 		panic(err)
 	}

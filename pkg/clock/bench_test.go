@@ -9,7 +9,7 @@ import (
 )
 
 func BenchmarkNow(b *testing.B) {
-	cache, err := clock.NewCached(b.Context(), time.Millisecond)
+	cache, err := clock.NewCached(b.Context(), clock.CachedOptions{Interval: time.Millisecond})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func BenchmarkNow(b *testing.B) {
 	}{
 		{"System", clock.System{}},
 		{"Cached", cache},
-		{"Mock", clock.NewMock(time.Now())},
+		{"Mock", clock.NewMock(clock.MockOptions{Start: time.Now()})},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
@@ -32,7 +32,7 @@ func BenchmarkNow(b *testing.B) {
 }
 
 func BenchmarkMockAdvance(b *testing.B) {
-	mock := clock.NewMock(time.Now())
+	mock := clock.NewMock(clock.MockOptions{Start: time.Now()})
 	b.ReportAllocs()
 	for b.Loop() {
 		mock.Advance(time.Second)
@@ -42,7 +42,7 @@ func BenchmarkMockAdvance(b *testing.B) {
 func BenchmarkCachedLifecycle(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		cache, err := clock.NewCached(b.Context(), time.Hour)
+		cache, err := clock.NewCached(b.Context(), clock.CachedOptions{Interval: time.Hour})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func BenchmarkCachedLifecycle(b *testing.B) {
 }
 
 func BenchmarkParallelCachedNow(b *testing.B) {
-	cache, err := clock.NewCached(b.Context(), time.Millisecond)
+	cache, err := clock.NewCached(b.Context(), clock.CachedOptions{Interval: time.Millisecond})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func BenchmarkParallelCachedNow(b *testing.B) {
 }
 
 func BenchmarkParallelClockx(b *testing.B) {
-	cache, err := clock.NewCached(b.Context(), time.Millisecond)
+	cache, err := clock.NewCached(b.Context(), clock.CachedOptions{Interval: time.Millisecond})
 	if err != nil {
 		b.Fatal(err)
 	}

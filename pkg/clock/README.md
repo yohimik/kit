@@ -9,7 +9,8 @@ func expired(source clock.Clockx, deadline time.Time) bool {
 }
 ```
 
-Use `clock.System{}` for deadlines and elapsed time. Each call reads `time.Now()`.
+Use `clock.NewSystem(clock.SystemOptions{})` or the zero value `clock.System{}` for deadlines and elapsed time.
+Each call reads `time.Now()`.
 All three clocks support concurrent reads. Accept `Clockx` for reads, `Mockx` for tests that also set or advance time,
 and `Cachedx` for code that owns a cache and calls `Close`.
 
@@ -17,7 +18,7 @@ and `Cachedx` for code that owns a cache and calls `Close`.
 
 ```go
 func TestExpiration(t *testing.T) {
-    source := clock.NewMock(time.Date(2028, 2, 28, 12, 0, 0, 0, time.UTC))
+    source := clock.NewMock(clock.MockOptions{Start: time.Date(2028, 2, 28, 12, 0, 0, 0, time.UTC)})
     deadline := source.Now().Add(time.Hour)
     if expired(source, deadline) {
         t.Fatal("expired too early")
@@ -39,7 +40,7 @@ func TestExpiration(t *testing.T) {
 For timestamps that can lag behind the wall clock, create one cache and share it across callers.
 
 ```go
-source, err := clock.NewCached(ctx, time.Millisecond)
+source, err := clock.NewCached(ctx, clock.CachedOptions{Interval: time.Millisecond})
 if err != nil {
     return err
 }

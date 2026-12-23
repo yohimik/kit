@@ -1,10 +1,11 @@
 # logger
 
 Write structured events to an `io.Writer`. Import `github.com/yohimik/kit/pkg/logger`.
-The zero `logger.Config` writes JSON at info and above to standard error.
+The zero `logger.Options` writes JSON at info and above to standard error.
+`logger.Config` remains an alias for `logger.Options`.
 
 ```go
-log, err := logger.New(logger.Config{
+log, err := logger.New(logger.Options{
     Level:  logger.LevelDebug,
     Format: logger.FormatJSON,
     Output: os.Stdout,
@@ -66,7 +67,7 @@ Set `BatchSize` to the number of events to combine in a single write. Zero and o
 Use `FlushInterval` to limit the delay at low traffic. A zero interval leaves the last batch pending until it fills or you flush it.
 
 ```go
-log, err := logger.New(logger.Config{
+log, err := logger.New(logger.Options{
     Output:        os.Stdout,
     BatchSize:     64,
     FlushInterval: 250 * time.Millisecond,
@@ -118,7 +119,7 @@ Keep credentials, raw flag values and private error details out of events.
 
 ## Transform or format an event
 
-Set `Config.Transform` to a `Transformx` to edit the event before encoding. The transform receives a shallow copy of all fields,
+Set `Options.Transform` to a `Transformx` to edit the event before encoding. The transform receives a shallow copy of all fields,
 including those inherited from parents. It runs after the level check.
 
 ```go
@@ -145,7 +146,8 @@ Hooks must support concurrent calls. A timed flush runs its error hook on the ti
 ## Use another backend
 
 Accept `logger.Loggerx` when you only need `IsEnabled(logger.Level) bool` and `Log(logger.Level, string, ...logger.Field)`.
-Use `logger.Wrap(backend)` for child loggers and level shortcuts. The backend receives inherited fields first, followed by
+Use `logger.Wrap(logger.WrapOptions{Backend: backend})` for child loggers and level shortcuts.
+The zero `WrapOptions` disables logging. The backend receives inherited fields first, followed by
 event fields and any automatic trace. Its `Log` method should return normally at every level so `Fatal` can flush it.
 Copy fields you need to keep after the call. The [examples](example_test.go) use both a custom backend and the default encoder.
 

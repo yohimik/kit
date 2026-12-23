@@ -36,7 +36,7 @@ func TestEndToEndLoad(t *testing.T) {
 	t.Setenv("KIT_WORKER_SERVER_PORT", "9000")
 	t.Setenv("KIT_WORKER_SERVER_HOST", "")
 	var out bytes.Buffer
-	clock := clock.NewMock(time.Unix(100, 0).UTC())
+	clock := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0).UTC()})
 	s := service.New(service.Options{
 		Name: "worker", ConfigPath: path, Clock: clock, LogConfig: logger.Config{Output: &out},
 		Sources: config.Sources{
@@ -214,7 +214,7 @@ func TestEndToEndStopDuringLoad(t *testing.T) {
 func TestEndToEndFlushOnShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		input := make(chan os.Signal, 2)
-		sub := graceful.NewSubscription(t.Context(), input)
+		sub := graceful.NewSubscription(t.Context(), graceful.Options{Signals: input})
 		defer sub.Close()
 		var out bytes.Buffer
 		s := service.New(service.Options{Name: "queue", Graceful: sub, LogConfig: logger.Config{Output: &out, BatchSize: 10}})

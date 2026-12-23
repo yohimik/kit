@@ -135,7 +135,7 @@ func TestExplicitFlagsOverrideEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	tree := config.Tree{Root: map[string]any{"LOGLEVEL": "error", "Logging": map[string]any{"format": "file"}, "concurrency": 1}}
-	for _, ov := range []config.Overrides{native, bindings.Overrides(fs), bindings.Bind(fs).Overrides()} {
+	for _, ov := range []config.Overrides{native, bindings.Overrides(fs), bindings.Bind(pflagbind.BoundOptions{FlagSet: fs}).Overrides()} {
 		var jobs []int
 		var level, format string
 		settings := tree.Settings(nil, config.MergeOverrides(env, ov))

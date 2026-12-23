@@ -34,8 +34,8 @@ func TestEndToEndInjectHandlers(t *testing.T) {
 	ctx := t.Context()
 	result := context.WithValue(ctx, requestKey{}, "updated")
 	failure := errors.New("stop")
-	var fixed pubsub.Staticx = new(pubsub.Static)
-	var dynamic pubsub.Dynamicx = new(pubsub.Dynamic)
+	var fixed pubsub.Staticx = pubsub.NewStatic(pubsub.StaticOptions{})
+	var dynamic pubsub.Dynamicx = pubsub.NewDynamic(pubsub.DynamicOptions{})
 	var empty *recorder
 	var nilFunc pubsub.HandlerFunc
 	for _, invalid := range []pubsub.Handler{empty, nilFunc} {

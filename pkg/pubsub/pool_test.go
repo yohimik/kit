@@ -17,8 +17,8 @@ type poolx = pubsub.Poolx
 
 func testPools(t *testing.T, run func(*testing.T, poolx)) {
 	t.Helper()
-	t.Run("StaticPool", func(t *testing.T) { run(t, new(pubsub.StaticPool)) })
-	t.Run("DynamicPool", func(t *testing.T) { run(t, new(pubsub.DynamicPool)) })
+	t.Run("StaticPool", func(t *testing.T) { run(t, pubsub.NewStaticPool(pubsub.StaticPoolOptions{})) })
+	t.Run("DynamicPool", func(t *testing.T) { run(t, pubsub.NewDynamicPool(pubsub.DynamicPoolOptions{})) })
 }
 
 func TestEndToEndHandlerResults(t *testing.T) {

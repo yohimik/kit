@@ -31,7 +31,7 @@ type Options struct {
 	Name       string
 	ConfigPath string
 	Sources    config.Sources
-	LogConfig  logger.Config
+	LogConfig  logger.Options
 	Clock      clock.Clockx
 	Config     config.Loaderx
 	Flags      flags.Setx
@@ -72,16 +72,16 @@ func New(opts Options) *Service {
 // over the context logger. Load creates a logger when neither is supplied.
 func NewWithContext(ctx context.Context, opts Options) *Service {
 	if opts.Clock == nil {
-		opts.Clock = clock.System{}
+		opts.Clock = clock.NewSystem(clock.SystemOptions{})
 	}
 	if opts.Config == nil {
 		opts.Config = config.NewLoader(config.Options{})
 	}
 	if opts.Flags == nil {
-		opts.Flags = flags.Set(nil)
+		opts.Flags = flags.NewSet(flags.Options{})
 	}
 	if opts.Events == nil {
-		opts.Events = new(pubsub.DynamicPool)
+		opts.Events = pubsub.NewDynamicPool(pubsub.DynamicPoolOptions{})
 	}
 	if opts.Logger == nil {
 		if inherited, ok := logger.LookupLogger(ctx); ok {
@@ -105,7 +105,7 @@ func NewWithContext(ctx context.Context, opts Options) *Service {
 }
 
 func (s *Service) newState(backend logger.Loggerx, settings *config.Tree) *serviceState {
-	log := logger.Wrap(backend).With(logger.Str(serviceKey, s.opts.Name))
+	log := logger.Wrap(logger.WrapOptions{Backend: backend}).With(logger.Str(serviceKey, s.opts.Name))
 	ctx := logger.WithLogger(s.ctx, log)
 	if backend != nil {
 		ctx = config.WithLogger(ctx, configLogger{log: log})

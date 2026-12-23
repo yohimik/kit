@@ -69,7 +69,7 @@ func TestEndToEndEditBatchRoundTrip(t *testing.T) {
 				{KeyPath: []string{"flow", "build"}, Value: []string{"new"}},
 				{KeyPath: []string{"tags"}, Value: []string(nil)},
 			}
-			batch, err := PrepareEdits(ctx, path, edits)
+			batch, err := PrepareEdits(ctx, PrepareOptions{Path: path, Edits: edits})
 			if err != nil {
 				t.Fatal(err)
 			}

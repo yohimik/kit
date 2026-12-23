@@ -17,7 +17,7 @@ func TestEndToEndShutdownCallbacks(t *testing.T) {
 		for _, second := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
 			t.Run(first.String()+"/"+second.String(), func(t *testing.T) {
 				signals := make(chan os.Signal, 4)
-				s := graceful.NewSubscription(t.Context(), signals)
+				s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
 				defer s.Close()
 				var calls []string
 				softFinished := make(chan struct{})
@@ -49,7 +49,7 @@ func TestEndToEndShutdownCallbacks(t *testing.T) {
 func TestEndToEndHardInterruptsSoftCallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		signals := make(chan os.Signal, 2)
-		s := graceful.NewSubscription(t.Context(), signals)
+		s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
 		defer s.Close()
 		started := make(chan struct{})
 		abort := make(chan struct{})
@@ -73,7 +73,7 @@ func TestEndToEndHardInterruptsSoftCallback(t *testing.T) {
 
 func TestEndToEndCallbackCanSubscribeAndClose(t *testing.T) {
 	signals := make(chan os.Signal, 1)
-	s := graceful.NewSubscription(t.Context(), signals)
+	s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
 	defer s.Close()
 	var calls atomic.Int32
 	s.RegisterSoftHandler(func() {
@@ -94,7 +94,7 @@ func TestEndToEndCallbackCanSubscribeAndClose(t *testing.T) {
 func TestEndToEndConcurrentCallbackRegistration(t *testing.T) {
 	const receivers = 64
 	signals := make(chan os.Signal, 2)
-	s := graceful.NewSubscription(t.Context(), signals)
+	s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
 	defer s.Close()
 	var soft, hard atomic.Int32
 	var group sync.WaitGroup
@@ -115,7 +115,7 @@ func TestEndToEndConcurrentCallbackRegistration(t *testing.T) {
 
 func TestEndToEndDiscardPendingCallbacks(t *testing.T) {
 	signals := make(chan os.Signal)
-	s := graceful.NewSubscription(t.Context(), signals)
+	s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
 	onShutdown := func() { t.Error("closing the input triggered shutdown") }
 	s.RegisterSoftHandler(onShutdown)
 	s.RegisterHardHandler(onShutdown)
@@ -128,7 +128,7 @@ func TestEndToEndDiscardPendingCallbacks(t *testing.T) {
 func TestEndToEndWaitJoinsHandlers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		signals := make(chan os.Signal, 2)
-		s := graceful.NewSubscription(t.Context(), signals)
+		s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
 		defer s.Close()
 		release := make(chan struct{})
 		s.RegisterHardHandler(func() { <-release })
@@ -150,7 +150,7 @@ func TestEndToEndWaitJoinsHandlers(t *testing.T) {
 func TestEndToEndHardHandlerJoinsAfterListenerStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		signals := make(chan os.Signal, 2)
-		var subscription graceful.Subscriptionx = graceful.NewSubscription(t.Context(), signals)
+		var subscription graceful.Subscriptionx = graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
 		release := make(chan struct{})
 		returned := make(chan struct{})
 		subscription.RegisterHardHandler(func() {

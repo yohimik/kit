@@ -114,6 +114,12 @@ Leave unrelated code and its comments alone.
 ### Go
 
 - Use ordinary Go composition and define interfaces at the boundary that consumes them.
+- Export an options struct for each public implementation of an interface. Use `Options` when
+  the package has one primary constructor and a specific name such as `CachedOptions` when
+  implementations need different settings. Pass all construction settings in that one struct,
+  even when there is only one setting today. Keep a caller's `context.Context` first and separate.
+  Use keyed literals so adding an option leaves existing calls valid. Document zero values and
+  which inputs are copied or retained. Use ordinary parameters for operations on a constructed value.
 - Name structs with nouns that describe their responsibility. Use Go's exported and unexported
   casing conventions.
 - Start constructor names with `New` for exported functions or `new` for unexported functions,

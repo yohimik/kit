@@ -2,13 +2,17 @@
 // config.Overrides. It does not register flags or parse arguments.
 package pflagbind
 
-import "github.com/spf13/pflag"
+import (
+	"maps"
+
+	"github.com/spf13/pflag"
+)
 
 const initialBindingCount = 0
 
 // Bindingsx resolves override names for a parsed flag set.
 type Bindingsx interface {
-	Bind(*pflag.FlagSet) Bound
+	Bind(BoundOptions) Bound
 	Overrides(*pflag.FlagSet) map[string]any
 }
 
@@ -19,6 +23,16 @@ type Boundx interface {
 
 // Bindings maps config paths to registered flag names without leading dashes.
 type Bindings map[string]string
+
+// Options supplies the mapping from configuration paths to flag names.
+type Options struct {
+	Names Bindings
+}
+
+// NewBindings snapshots the supplied mapping.
+func NewBindings(opts Options) Bindings {
+	return maps.Clone(opts.Names)
+}
 
 // Overrides returns the values explicitly set in fs. Nil sets, missing flags
 // and untouched defaults contribute nothing. A nil map means no overrides.
@@ -51,9 +65,15 @@ type entry struct {
 	flag *pflag.Flag
 }
 
+// BoundOptions selects the registered flags to track.
+type BoundOptions struct {
+	FlagSet *pflag.FlagSet
+}
+
 // Bind resolves names once after flag registration. Parsing may happen
 // later. Bind again if flags are added or replaced.
-func (b Bindings) Bind(fs *pflag.FlagSet) Bound {
+func (b Bindings) Bind(opts BoundOptions) Bound {
+	fs := opts.FlagSet
 	if fs == nil {
 		return Bound{}
 	}

@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -36,6 +37,16 @@ type Setx interface {
 // Set maps long option names (without "--") to destinations. A read-only
 // Set can be used by concurrent calls to Parse.
 type Set map[string]Flag
+
+// Options supplies the long options accepted by a set.
+type Options struct {
+	Flags Set
+}
+
+// NewSet snapshots the flag definitions so the caller may reuse the input map.
+func NewSet(opts Options) Set {
+	return maps.Clone(opts.Flags)
+}
 
 const (
 	longPrefix               = "--"

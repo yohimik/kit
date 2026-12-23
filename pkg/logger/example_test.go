@@ -10,7 +10,7 @@ import (
 )
 
 func ExampleNew() {
-	log, err := logger.New(logger.Config{
+	log, err := logger.New(logger.Options{
 		Output: os.Stdout,
 		Now:    func() time.Time { return time.Unix(0, 0).UTC() },
 	})
@@ -33,7 +33,7 @@ func (console) Log(level logger.Level, message string, fields ...logger.Field) {
 }
 
 func ExampleWrap() {
-	log := logger.Wrap(console{}).With(logger.Str("queue", "inbox"))
+	log := logger.Wrap(logger.WrapOptions{Backend: console{}}).With(logger.Str("queue", "inbox"))
 	log.Info("ready")
 	log.Warn("retrying")
 	// Output: warn retrying inbox

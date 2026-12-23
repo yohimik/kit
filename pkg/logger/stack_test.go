@@ -138,7 +138,7 @@ func TestEndToEndTextStack(t *testing.T) {
 
 func TestEndToEndWrappedBackendStack(t *testing.T) {
 	var backend capture
-	log := logger.Wrap(&backend).With(logger.Str("worker", "queue"))
+	log := logger.Wrap(logger.WrapOptions{Backend: &backend}).With(logger.Str("worker", "queue"))
 	log.Error("failed", logger.Err(errors.New("failed")))
 	if len(backend.fields) != 3 || backend.fields[2].Key != "stack" {
 		t.Fatalf("fields %v", backend.fields)

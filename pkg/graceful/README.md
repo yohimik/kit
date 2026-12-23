@@ -69,12 +69,13 @@ After the last subscription stops, further signals follow the process's usual ha
 
 ## Test shutdown without OS signals
 
-Pass a channel to `NewSubscription` to exercise the same shutdown stages without installing process-wide handlers.
-A buffered channel lets a test queue both requests before any worker runs.
+Pass a caller-owned channel in `Options.Signals` to exercise shutdown without installing process-wide handlers.
+A buffered channel lets a test queue both requests before any worker runs. With `Options{}`, only cancellation
+or `Close` stops the listener.
 
 ```go
 signals := make(chan os.Signal, 2)
-s := graceful.NewSubscription(t.Context(), signals)
+s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
 defer s.Close()
 
 stopped := make(chan struct{})

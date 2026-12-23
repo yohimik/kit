@@ -70,7 +70,7 @@ func TestEndToEndDefaults(t *testing.T) {
 
 func TestEndToEndSettingsAndLogs(t *testing.T) {
 	var out bytes.Buffer
-	source := clock.NewMock(time.Unix(100, 0).UTC())
+	source := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0).UTC()})
 	log, err := logger.New(logger.Config{Output: &out, Level: logger.LevelTrace, Now: source.Now})
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func TestEndToEndExplicitLogger(t *testing.T) {
 func TestEndToEndSharedShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		input := make(chan os.Signal, 2)
-		sub := graceful.NewSubscription(t.Context(), input)
+		sub := graceful.NewSubscription(t.Context(), graceful.Options{Signals: input})
 		defer sub.Close()
 		first := service.NewWithContext(t.Context(), service.Options{Name: "first", Graceful: sub})
 		second := service.NewWithContext(t.Context(), service.Options{Name: "second", Graceful: sub})
@@ -209,7 +209,7 @@ func TestEndToEndCancellation(t *testing.T) {
 		parent, cancel := context.WithCancelCause(t.Context())
 		cause := errors.New("maintenance")
 		defer cancel(cause)
-		sub := graceful.NewSubscription(t.Context(), nil)
+		sub := graceful.NewSubscription(t.Context(), graceful.Options{})
 		defer sub.Close()
 		s := service.NewWithContext(parent, service.Options{Name: "worker", Graceful: sub})
 		defer s.Stop()
@@ -233,7 +233,7 @@ func TestEndToEndBackToBackSignals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for range 32 {
 			input := make(chan os.Signal, 2)
-			sub := graceful.NewSubscription(t.Context(), input)
+			sub := graceful.NewSubscription(t.Context(), graceful.Options{Signals: input})
 			s := service.NewWithContext(t.Context(), service.Options{Name: "worker", Graceful: sub})
 			input <- os.Interrupt
 			input <- os.Interrupt

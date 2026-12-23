@@ -16,7 +16,7 @@ type scheduler struct{ *service.Service }
 func (s scheduler) nextRun() time.Time { return s.Clock().Now().Add(time.Hour) }
 
 func ExampleNewWithContext() {
-	source := clock.NewMock(time.Unix(0, 0).UTC())
+	source := clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0).UTC()})
 	s := scheduler{service.NewWithContext(context.Background(), service.Options{Name: "daily", Clock: source})}
 	defer s.Stop()
 	fmt.Println(service.GetName(s.Context()), s.nextRun().Format(time.Kitchen))

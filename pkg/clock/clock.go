@@ -14,6 +14,12 @@ type Clockx interface {
 // System reads the system clock on every call.
 type System struct{}
 
+// SystemOptions configures a system clock. The zero value uses time.Now.
+type SystemOptions struct{}
+
+// NewSystem returns a wall clock with monotonic readings.
+func NewSystem(SystemOptions) System { return System{} }
+
 // Now returns time.Now(), including its monotonic reading when available.
 func (System) Now() time.Time {
 	return time.Now()
@@ -25,10 +31,15 @@ type Mock struct {
 	current atomic.Pointer[time.Time]
 }
 
-// NewMock returns a clock frozen at start.
-func NewMock(start time.Time) *Mock {
+// MockOptions configures the initial instant of a mock clock.
+type MockOptions struct {
+	Start time.Time
+}
+
+// NewMock returns a clock frozen at opts.Start.
+func NewMock(opts MockOptions) *Mock {
 	mock := new(Mock)
-	mock.Set(start)
+	mock.Set(opts.Start)
 	return mock
 }
 

@@ -11,7 +11,7 @@ import (
 
 func ExampleNewSubscription() {
 	signals := make(chan os.Signal, 2)
-	s := graceful.NewSubscription(context.Background(), signals)
+	s := graceful.NewSubscription(context.Background(), graceful.Options{Signals: signals})
 	defer s.Close()
 
 	stopped := make(chan struct{})

@@ -95,7 +95,7 @@ func (s *Service) reportLoadFailure(cause error, reason string) error {
 			return cause
 		}
 		// Startup must still report invalid batch or format options.
-		fallback := logger.Config{
+		fallback := logger.Options{
 			Output: cfg.Output, Now: cfg.Now, OnError: cfg.OnError,
 			Formatter: cfg.Formatter, Transform: cfg.Transform,
 		}
@@ -112,7 +112,7 @@ func (s *Service) reportLoadFailure(cause error, reason string) error {
 	return errors.Join(cause, log.Flush())
 }
 
-func readLogConfig(values map[string]any, cfg logger.Config) (logger.Config, error) {
+func readLogConfig(values map[string]any, cfg logger.Options) (logger.Options, error) {
 	var section any
 	var name string
 	for _, key := range config.SortedKeys(values) {

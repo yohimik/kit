@@ -248,7 +248,7 @@ func TestEndToEndStaleEdit(t *testing.T) {
 	for _, action := range []string{"replace", "delete"} {
 		t.Run(action, func(t *testing.T) {
 			path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: `{"count":1}`})
-			p, err := PrepareEdits(t.Context(), path, []Edit{{KeyPath: []string{"count"}, Value: 2}})
+			p, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"count"}, Value: 2}}})
 			if err != nil {
 				t.Fatal(err)
 			}

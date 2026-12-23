@@ -32,7 +32,7 @@ func TestEndToEndSubcommandOverrides(t *testing.T) {
 		"build.cache":  "cache",
 		"build.target": "target",
 	}
-	var bindings pflagbind.Boundx = mappings.Bind(build)
+	var bindings pflagbind.Boundx = mappings.Bind(pflagbind.BoundOptions{FlagSet: build})
 	if err := build.Parse(rest[1:]); err != nil {
 		t.Fatal(err)
 	}
@@ -92,5 +92,28 @@ func TestEndToEndRejectedArgumentsAndRetry(t *testing.T) {
 		if err != nil || len(values) != 3 || values["jobs"] != 0 || values["target"] != "old" || values["force"] != true || !slices.Equal(rest, []string{"deploy"}) {
 			t.Fatalf("corrected invocation returned %v, %q, %v", values, rest, err)
 		}
+	}
+}
+
+func TestEndToEndOptions(t *testing.T) {
+	definitions := flags.Set{"debug": {Kind: flags.Bool}}
+	set := flags.NewSet(flags.Options{Flags: definitions})
+	delete(definitions, "debug")
+	values, _, err := set.Parse([]string{"--debug=false"})
+	if err != nil || values["debug"] != false {
+		t.Fatalf("definition snapshot: %v, %v", values, err)
+	}
+
+	names := pflagbind.Bindings{"logging.debug": "debug"}
+	bindings := pflagbind.NewBindings(pflagbind.Options{Names: names})
+	delete(names, "logging.debug")
+	fs := pflag.NewFlagSet("example", pflag.ContinueOnError)
+	fs.Bool("debug", true, "")
+	bound := bindings.Bind(pflagbind.BoundOptions{FlagSet: fs})
+	if err := fs.Parse([]string{"--debug=false"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := bound.Overrides(); got["logging.debug"] != "false" {
+		t.Fatalf("binding snapshot: %v", got)
 	}
 }

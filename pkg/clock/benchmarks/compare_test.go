@@ -49,7 +49,7 @@ func newLockedClock(tb testing.TB) *lockedClock {
 }
 
 func newCachedClock(tb testing.TB) clock.Clockx {
-	c, err := clock.NewCached(tb.Context(), refreshInterval)
+	c, err := clock.NewCached(tb.Context(), clock.CachedOptions{Interval: refreshInterval})
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -89,7 +89,7 @@ var groups = []struct {
 	{
 		name: "Frozen",
 		sources: []implementation{
-			{"Kit", func(testing.TB) clock.Clockx { return clock.NewMock(epoch) }},
+			{"Kit", func(testing.TB) clock.Clockx { return clock.NewMock(clock.MockOptions{Start: epoch}) }},
 			{"benbjohnson", func(testing.TB) clock.Clockx { return benclock.NewMock() }},
 			{"clockwork", func(testing.TB) clock.Clockx { return clockwork.NewFakeClockAt(epoch) }},
 		},
