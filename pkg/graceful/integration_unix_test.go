@@ -36,5 +36,5 @@ func TestEndToEndProcessSignals(t *testing.T) {
 		return
 	}
 
-	runSignalChild(t, nil)
+	runSignalChild(t, nil, "listen")
 }

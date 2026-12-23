@@ -431,6 +431,10 @@ func TestCommitKeepsTheFilesPermissions(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"tags": ["old"]}`), privateFixtureMode); err != nil {
 		t.Fatal(err)
 	}
+	original, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := applyEdits(t, path, Edit{KeyPath: []string{"tags"}, Value: []string{"new"}}); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -439,8 +443,8 @@ func TestCommitKeepsTheFilesPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := info.Mode().Perm(); got != fs.FileMode(privateFixtureMode) {
-			t.Errorf("%s is %v, want 0600", p, got)
+		if got, want := info.Mode().Perm(), original.Mode().Perm(); got != want {
+			t.Errorf("%s is %v, want %v", p, got, want)
 		}
 	}
 }

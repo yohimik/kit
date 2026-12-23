@@ -18,16 +18,18 @@ const (
 	childSignalKey = "KIT_GRACEFUL_CHILD"
 )
 
-func runSignalChild(t *testing.T, attributes *syscall.SysProcAttr) {
+func runSignalChild(t *testing.T, attributes *syscall.SysProcAttr, mode string) []byte {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*eventTimeout)
 	defer cancel()
 	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestEndToEndProcessSignals$")
 	child.SysProcAttr = attributes
-	child.Env = append(os.Environ(), childSignalKey+"=listen")
-	if output, err := child.CombinedOutput(); err != nil {
+	child.Env = append(os.Environ(), childSignalKey+"="+mode)
+	output, err := child.CombinedOutput()
+	if err != nil {
 		t.Fatalf("signal listener child: %v\n%s", err, output)
 	}
+	return output
 }
 
 func waitForEvent(t *testing.T, event <-chan struct{}) {
