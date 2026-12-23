@@ -168,9 +168,11 @@ loader := config.NewLoader(config.Options{
 ```
 
 Each evaluation creates a private child under `Parent` and starts the shell directly in it.
-On exit, timeout or cancellation the loader kills remaining jobs and removes that child.
-It leaves the parent and sibling evaluations alone. Cleanup can take up to an extra second
-while the kernel finishes stopping processes. Cleanup errors fail the load.
+On exit, timeout or cancellation the loader kills remaining jobs and removes the private
+cgroup, including any nested cgroups created by the script. It leaves the parent and sibling
+evaluations alone. Cleanup retries share a one-second deadline across the subtree.
+Cleanup errors fail the load. If cleanup fails during cancellation, callers can use
+`errors.Is` to check for both causes.
 
 The host must allow `clone3` with `CLONE_INTO_CGROUP` and provide writable `cgroup.kill`
 files (Linux 5.14 or later). A read-only cgroup mount or a container policy that blocks
@@ -396,11 +398,12 @@ use `setsid`. Run these commands on the delegated host from the repository root.
 ```sh
 export KIT_TEST_CGROUP_PARENT=/sys/fs/cgroup/my-service/conditions
 go test -race -count=1 -run '^TestEndToEndCgroup' ./pkg/config
-go test -run '^$' -bench '^Benchmark(Cgroup)?ShellCondition$' -benchmem -count=5 ./pkg/config
+go test -run '^$' -bench '^Benchmark((Cgroup)?ShellCondition|CgroupBackgroundJob)$' -benchmem -count=5 ./pkg/config
 ```
 
-Without that variable, tests that require delegation and `BenchmarkCgroupShellCondition` skip.
-The loader never reads this variable.
+Without that variable, the tests that require delegation and both cgroup benchmarks skip.
+The loader never reads this variable. `BenchmarkCgroupBackgroundJob` measures cleanup when
+a condition exits with a background job still running.
 
 ## Compared to viper and koanf
 

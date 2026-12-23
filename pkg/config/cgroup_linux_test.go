@@ -216,3 +216,115 @@ func TestEndToEndCgroupShellCancellation(t *testing.T) {
 		t.Fatal("cancellation did not stop the condition")
 	}
 }
+
+func TestEndToEndCgroupNestedCleanup(t *testing.T) {
+	parent := newTestCgroupParent(t)
+	sibling, err := os.MkdirTemp(parent, "sibling-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(sibling); err != nil {
+			t.Errorf("sibling cgroup was affected: %v", err)
+		}
+	})
+
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	shell := CgroupShell{Parent: parent}
+	done := make(chan error, 1)
+	go func() {
+		_, err := shell.Evaluate(ctx, `setsid sh -c 'echo $$ > ready; exec sleep 5' & wait`, dir)
+		done <- err
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+	var pid []byte
+	for len(pid) == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("condition exited before child was ready: %v", err)
+		case <-time.After(5 * time.Millisecond):
+			pid, err = os.ReadFile(filepath.Join(dir, "ready"))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Reproduce a helper that delegates work to its own nested cgroup.
+	groups, err := filepath.Glob(filepath.Join(parent, cgroupPrefix+"*"))
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("evaluation groups %v, %v", groups, err)
+	}
+	leaf := filepath.Join(groups[0], "helper", "worker")
+	if err := os.MkdirAll(leaf, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leaf, "cgroup.procs"), pid, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := <-done; err != context.Canceled {
+		t.Fatalf("expected clean cancellation, got %v", err)
+	}
+	if _, err := os.Stat(groups[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("nested group survived: %v", err)
+	}
+}
+
+// Exercise cleanup boundaries on a regular filesystem too. Only child
+// directories are ours to remove, never a file, link or sibling.
+func TestEndToEndCgroupCleanupBoundaries(t *testing.T) {
+	root := t.TempDir()
+	group := filepath.Join(root, "group")
+	leaf := filepath.Join(group, "helper", "leaf")
+	if err := os.MkdirAll(leaf, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeShellCgroup(group, time.Now()); !errors.Is(err, syscall.EBUSY) {
+		t.Fatalf("expired cleanup: %v", err)
+	}
+	if _, err := os.Stat(leaf); err != nil {
+		t.Fatalf("past deadline: %v", err)
+	}
+	sibling := filepath.Join(root, "sibling")
+	if err := os.Mkdir(sibling, 0755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(group, "link")
+	if err := os.Symlink(sibling, link); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(leaf, "control")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var cause *os.PathError
+	if err := removeShellCgroup(group, time.Now().Add(time.Second)); !errors.As(err, &cause) || cause.Path != leaf || !errors.Is(err, syscall.ENOTEMPTY) {
+		t.Fatalf("expected leaf failure, got %v", err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeShellCgroup(group, time.Now().Add(time.Second)); !errors.Is(err, syscall.ENOTEMPTY) {
+		t.Fatalf("expected link left in place, got %v", err)
+	}
+	if _, err := os.Stat(leaf); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("leaf left behind: %v", err)
+	}
+	if _, err := os.Stat(link); err != nil {
+		t.Fatalf("link or sibling removed: %v", err)
+	}
+}
+
+func BenchmarkCgroupBackgroundJob(b *testing.B) {
+	shell := CgroupShell{Parent: newTestCgroupParent(b), Shell: Shell{Env: []string{"STAGE=production"}}}
+	dir := b.TempDir()
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		if ok, err := shell.Evaluate(ctx, `sleep 1 & [ "$STAGE" = production ]`, dir); !ok || err != nil {
+			b.Fatalf("condition returned %t, %v", ok, err)
+		}
+	}
+}

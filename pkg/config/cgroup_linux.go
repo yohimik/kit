@@ -22,6 +22,7 @@ const (
 	cgroupExistingFileMode    = 0
 	isCgroupPlacementEnabled  = true
 	cgroupRemovalTimeout      = time.Second
+	cgroupExitDelay           = 50 * time.Microsecond
 	cgroupRemovalInterval     = time.Millisecond
 	invalidCgroupParentFormat = "cgroup parent %q must be an absolute path: %w"
 	unsupportedCgroupFormat   = "cgroup parent %q requires cgroup v2: %w"
@@ -61,7 +62,7 @@ func runCgroupShell(ctx context.Context, cmd *exec.Cmd, path string) (isMatch bo
 	defer func() {
 		// Finalize even after the caller's deadline. A cleanup error must
 		// never become a match or select the next condition.
-		if removeErr := removeShellCgroup(path); removeErr != nil {
+		if removeErr := removeShellCgroup(path, time.Now().Add(cgroupRemovalTimeout)); removeErr != nil {
 			isMatch = referenceAbsent
 			err = errors.Join(err, removeErr)
 		}
@@ -94,18 +95,48 @@ func runCgroupShell(ctx context.Context, cmd *exec.Cmd, path string) (isMatch bo
 	return isMatch, runErr
 }
 
-func removeShellCgroup(path string) error {
-	// SIGKILL is asynchronous. Retry only while the kernel still sees
-	// live tasks, with a separate bound for cleanup after cancellation.
-	deadline := time.Now().Add(cgroupRemovalTimeout)
-	for {
-		err := unix.Rmdir(path)
-		if err == nil {
-			return nil
-		}
-		if err != unix.EBUSY || !time.Now().Before(deadline) {
-			return &os.PathError{Op: cgroupRemoveOperation, Path: path, Err: err}
-		}
-		time.Sleep(cgroupRemovalInterval)
+func removeShellCgroup(path string, deadline time.Time) error {
+	err := unix.Rmdir(path)
+	// Give pending SIGKILLs one short grace period before scanning a busy
+	// cgroup. The common case needs no directory listing.
+	if err == unix.EBUSY && time.Now().Before(deadline) {
+		time.Sleep(cgroupExitDelay)
+		err = unix.Rmdir(path)
 	}
+	if err == unix.EBUSY || err == unix.ENOTEMPTY {
+		if childErr := removeNestedCgroups(path, deadline); childErr != nil {
+			return childErr
+		}
+		// SIGKILL is asynchronous. All retries share one cleanup deadline.
+		err = unix.Rmdir(path)
+		for err == unix.EBUSY && time.Now().Before(deadline) {
+			time.Sleep(cgroupRemovalInterval)
+			err = unix.Rmdir(path)
+		}
+	}
+	if err != nil {
+		return &os.PathError{Op: cgroupRemoveOperation, Path: path, Err: err}
+	}
+	return nil
+}
+
+func removeNestedCgroups(path string, deadline time.Time) error {
+	// cgroup.kill leaves directories behind. Remove only child directories,
+	// never links or control files, and share the deadline across all levels.
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if !time.Now().Before(deadline) {
+			return &os.PathError{Op: cgroupRemoveOperation, Path: path, Err: unix.EBUSY}
+		}
+		if err := removeShellCgroup(filepath.Join(path, entry.Name()), deadline); err != nil {
+			return err
+		}
+	}
+	return nil
 }

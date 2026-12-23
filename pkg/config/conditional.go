@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -113,8 +114,15 @@ func (r *refResolver) appendConditional(ctx context.Context, targets []string, s
 			return nil, err
 		}
 		matches, err := evaluator.Evaluate(ctx, clause[referenceIfKey].(string), dir)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if canceled := ctx.Err(); canceled != nil {
+			// A canceled evaluator can also report a cleanup failure.
+			if err == nil {
+				return nil, canceled
+			}
+			if errors.Is(err, canceled) {
+				return nil, err
+			}
+			return nil, errors.Join(canceled, err)
 		}
 		if err != nil {
 			return nil, fmt.Errorf(failedConditionFormat, ErrRefTarget, err)

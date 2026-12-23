@@ -387,3 +387,21 @@ func TestEndToEndJSONConditionChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestEndToEndConditionCleanupErrorOnCancel(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"$ref":{"if":"test","then":"live.json","else":"fallback.json"}}`})
+	cleanupErr := errors.New("condition cleanup failed")
+	for _, failure := range []error{cleanupErr, errors.Join(context.Canceled, cleanupErr)} {
+		ctx, cancel := context.WithCancel(t.Context())
+		l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+			cancel()
+			return false, failure
+		})})
+		tree, err := l.ReadTree(ctx, path)
+		cancel()
+		if tree != nil || !errors.Is(err, context.Canceled) || !errors.Is(err, cleanupErr) {
+			t.Fatalf("read returned %v, %v", tree, err)
+		}
+	}
+}
