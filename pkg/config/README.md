@@ -171,8 +171,9 @@ Each evaluation creates a private child under `Parent` and starts the shell dire
 On exit, timeout or cancellation the loader kills remaining jobs and removes the private
 cgroup, including any nested cgroups created by the script. It leaves the parent and sibling
 evaluations alone. Cleanup retries share a one-second deadline across the subtree.
-Cleanup errors fail the load. If cleanup fails during cancellation, callers can use
-`errors.Is` to check for both causes.
+If cleanup fails for one child, the loader continues removing other children within
+that deadline and returns the errors. If cleanup fails during cancellation, callers
+can use `errors.Is` to check for both causes.
 
 The host must allow `clone3` with `CLONE_INTO_CGROUP` and provide writable `cgroup.kill`
 files (Linux 5.14 or later). A read-only cgroup mount or a container policy that blocks
@@ -370,6 +371,9 @@ previous value and watch set stay active. Callbacks run serially and must not ca
 Pass `watch.Watcherx[T]` to consumers of the live value. A load that starts with no files creates no filesystem
 watcher or persistent worker. If a successful reload drops the last file, the watcher releases its filesystem
 resources and workers. The last value stays available and `Done` closes on cancellation or `Close`.
+When shutdown interrupts a reload, cancellation alone is expected. Check the error from
+`Close` for additional failures, such as a condition that could not clean up its cgroup.
+This also works after the parent context has canceled the watcher.
 A reload evaluates the conditions again. Changes to the process environment or to files read only
 by scripts do not trigger a reload. Only the files reported by the loader are watched.
 

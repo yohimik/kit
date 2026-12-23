@@ -127,16 +127,19 @@ func removeNestedCgroups(path string, deadline time.Time) error {
 	if err != nil {
 		return err
 	}
+	// A blocked child must not prevent cleanup of independent siblings.
+	var failures []error
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		if !time.Now().Before(deadline) {
-			return &os.PathError{Op: cgroupRemoveOperation, Path: path, Err: unix.EBUSY}
+			failures = append(failures, &os.PathError{Op: cgroupRemoveOperation, Path: path, Err: unix.EBUSY})
+			break
 		}
 		if err := removeShellCgroup(filepath.Join(path, entry.Name()), deadline); err != nil {
-			return err
+			failures = append(failures, err)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }

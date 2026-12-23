@@ -801,3 +801,67 @@ func TestEndToEndImmediateWatchSwitch(t *testing.T) {
 		t.Fatalf("lost last value %q", got)
 	}
 }
+
+func TestEndToEndCloseDuringConditionCleanup(t *testing.T) {
+	cleanupErr := errors.New("unable to remove condition cgroup")
+	for _, tc := range []struct {
+		name         string
+		extra        error
+		want         error
+		cancelParent bool
+	}{
+		{name: "canceled"},
+		{name: "joined cancellation", extra: context.Canceled, cancelParent: true},
+		{name: "cleanup", extra: cleanupErr, want: cleanupErr},
+		{name: "parent canceled", extra: errors.Join(context.Canceled, cleanupErr), want: cleanupErr, cancelParent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "app.json")
+			writeFile(t, path, `{"name":"initial"}`)
+			started := make(chan struct{})
+			l := config.NewLoader(config.Options{Condition: config.ConditionFunc(func(ctx context.Context, script, dir string) (bool, error) {
+				close(started)
+				<-ctx.Done()
+				if tc.extra != nil {
+					return false, errors.Join(ctx.Err(), tc.extra)
+				}
+				return false, ctx.Err()
+			})})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			w, err := Start(ctx, Options[map[string]any]{
+				Load: func(ctx context.Context) (map[string]any, []string, error) {
+					return l.ReadSettings(ctx, path, config.Sources{})
+				},
+				Debounce: testDebounce,
+				OnError:  func(err error) { t.Errorf("shutdown triggered OnError: %v", err) },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			replaceFile(t, path, `{"$ref":{"if":"test","then":"live.json"}}`)
+			select {
+			case <-started:
+			case <-time.After(watchTimeout):
+				t.Fatal("condition never started")
+			}
+			if tc.cancelParent {
+				cancel()
+				select {
+				case <-w.Done():
+				case <-time.After(shutdownTimeout):
+					t.Fatal("watcher survived parent cancellation")
+				}
+			}
+			for range 2 {
+				err := w.Close()
+				if !errors.Is(err, tc.want) || (tc.want != nil && !errors.Is(err, context.Canceled)) {
+					t.Fatalf("Close returned %v, want %v", err, tc.want)
+				}
+			}
+			if w.Value()["name"] != "initial" || !slices.Equal(w.Files(), []string{path}) {
+				t.Fatalf("interrupted condition replaced last snapshot: %v, %v", w.Value(), w.Files())
+			}
+		})
+	}
+}

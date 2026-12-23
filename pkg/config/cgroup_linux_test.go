@@ -299,9 +299,17 @@ func TestEndToEndCgroupCleanupBoundaries(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	// This child sorts after the blocked helper and can still be removed.
+	removable := filepath.Join(group, "second")
+	if err := os.Mkdir(removable, 0755); err != nil {
+		t.Fatal(err)
+	}
 	var cause *os.PathError
 	if err := removeShellCgroup(group, time.Now().Add(time.Second)); !errors.As(err, &cause) || cause.Path != leaf || !errors.Is(err, syscall.ENOTEMPTY) {
 		t.Fatalf("expected leaf failure, got %v", err)
+	}
+	if _, err := os.Stat(removable); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removable cgroup survived another child's failure: %v", err)
 	}
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)

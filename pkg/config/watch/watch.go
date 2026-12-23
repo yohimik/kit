@@ -147,8 +147,9 @@ func (w *Watcher[T]) Files() []string {
 	return append([]string(nil), w.files...)
 }
 
-// Close stops watching and waits for the goroutine to finish. It is idempotent
-// and safe to call after the context has already stopped the watcher.
+// Close stops watching and waits for the goroutine to finish. It reports
+// failures during shutdown, including errors joined with cancellation by
+// an interrupted reload. Cancellation alone is normal. Close is idempotent.
 func (w *Watcher[T]) Close() error {
 	w.cancel()
 	<-w.done
@@ -200,7 +201,7 @@ func (w *Watcher[T]) run(ctx context.Context) {
 }
 
 func (w *Watcher[T]) stopWatching(ctx context.Context) {
-	w.closeErr = w.fs.Close()
+	w.closeErr = errors.Join(w.closeErr, w.fs.Close())
 	// The value can outlive the worker. Release captures held by callbacks.
 	w.opts = Options[T]{}
 	if len(w.trackedFiles) == noFiles {
@@ -217,7 +218,10 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 		return
 	}
 	value, files, err := w.opts.Load(ctx)
-	if ctx.Err() != nil {
+	if canceled := ctx.Err(); canceled != nil {
+		if err != nil && !isCancellationOnly(err, canceled) {
+			w.closeErr = err
+		}
 		return
 	}
 	if err == nil {
@@ -240,6 +244,21 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 	if w.opts.OnUpdate != nil {
 		w.opts.OnUpdate(value)
 	}
+}
+
+// A loader may wrap cancellation with a file or key before returning it.
+// A joined cleanup failure still needs to reach Close through those wrappers.
+func isCancellationOnly(err, canceled error) bool {
+	var joined interface{ Unwrap() []error }
+	if !errors.As(err, &joined) {
+		return errors.Is(err, canceled)
+	}
+	for _, cause := range joined.Unwrap() {
+		if !isCancellationOnly(cause, canceled) {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *Watcher[T]) retarget(value T, files []string) error {
