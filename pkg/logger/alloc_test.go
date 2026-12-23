@@ -1,0 +1,23 @@
+//go:build !race
+
+package logger_test
+
+import (
+	"io"
+	"testing"
+
+	"github.com/yohimik/kit/pkg/logger"
+)
+
+const allocationRunCount = 1000
+
+func TestLogAllocations(t *testing.T) {
+	log := newLogger(t, logger.Config{Output: io.Discard}).With(logger.Str("service", "api"))
+	fields := []logger.Field{logger.Int("id", 1)}
+	if got := testing.AllocsPerRun(allocationRunCount, func() { log.Debug("ignored", fields...) }); got != 0 {
+		t.Errorf("disabled event allocated %.2f times", got)
+	}
+	if got := testing.AllocsPerRun(allocationRunCount, func() { log.Info("started") }); got != 0 {
+		t.Errorf("child event allocated %.2f times", got)
+	}
+}

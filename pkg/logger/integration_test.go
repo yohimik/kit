@@ -1,0 +1,333 @@
+package logger_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/yohimik/kit/pkg/logger"
+)
+
+func newLogger(t testing.TB, cfg logger.Config) *logger.Logger {
+	t.Helper()
+	log, err := logger.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return log
+}
+
+func readEvents(t *testing.T, output *bytes.Buffer) []map[string]any {
+	t.Helper()
+	decoder := json.NewDecoder(output)
+	var events []map[string]any
+	for decoder.More() {
+		var event map[string]any
+		if err := decoder.Decode(&event); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, event)
+	}
+	return events
+}
+
+func TestEndToEndJSON(t *testing.T) {
+	var output bytes.Buffer
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	log := newLogger(t, logger.Config{Output: &output, Now: func() time.Time { return stamp }})
+	log.Debug("ignored")
+	log.Info("done", logger.Str("item", "a\nb"), logger.Int("attempt", 0), logger.Bool("retry", false),
+		logger.Int64("change", -12), logger.Uint64("size", 42), logger.Float64("ratio", 0.5),
+		logger.Duration("elapsed", 1500*time.Microsecond), logger.Time("started", stamp),
+		logger.Err(errors.New("failed")), logger.Any("ports", []int{80, 443}),
+		logger.Str("time", "fake"), logger.Str("message", "fake"), logger.Str("level", "fake"),
+		logger.Str("item", "a\nc"))
+	if strings.Count(output.String(), `"item":`) != 1 || bytes.Count(output.Bytes(), []byte("\n")) != 1 {
+		t.Fatalf("ambiguous record %q", output.String())
+	}
+	want := []map[string]any{{
+		"level": "info", "message": "done", "time": "2026-01-02T03:04:05Z",
+		"item": "a\nc", "attempt": float64(0), "retry": false, "change": float64(-12), "size": float64(42),
+		"ratio": 0.5, "elapsed": 1.5, "started": "2026-01-02T03:04:05Z", "error": "failed", "ports": []any{float64(80), float64(443)},
+	}}
+	if got := readEvents(t, &output); !reflect.DeepEqual(got, want) {
+		t.Fatalf("events = %#v, want %#v", got, want)
+	}
+}
+
+func TestEndToEndThresholds(t *testing.T) {
+	for minimum := logger.LevelTrace; minimum <= logger.LevelDisabled; minimum++ {
+		t.Run(minimum.String(), func(t *testing.T) {
+			var out bytes.Buffer
+			reads := 0
+			log := newLogger(t, logger.Config{Format: logger.FormatJSON, Output: &out, Level: minimum, Now: func() time.Time {
+				reads++
+				return time.Time{}
+			}})
+			log.Trace("trace")
+			log.Debug("debug")
+			log.Info("info")
+			log.Warn("warn")
+			log.Error("error")
+			log.Log(logger.LevelDisabled, "disabled")
+			log.Log(logger.Level(-99), "invalid")
+			events := readEvents(t, &out)
+			if want := int(logger.LevelDisabled - minimum); len(events) != want || reads != want {
+				t.Fatalf("events = %v, clock reads = %d, want %d", events, reads, want)
+			}
+			for i, event := range events {
+				want := (minimum + logger.Level(i)).String()
+				if event["level"] != want || event["message"] != want {
+					t.Errorf("event %d = %v, want %s", i, event, want)
+				}
+			}
+		})
+	}
+}
+
+func TestEndToEndText(t *testing.T) {
+	var out bytes.Buffer
+	log := newLogger(t, logger.Config{Format: logger.FormatText, Output: &out})
+	log.With(logger.Str("worker", "api")).Warn("slow", logger.Int("tries", 2))
+	for _, part := range []string{"level=warn", "message=slow", "worker=api", "tries=2"} {
+		if !strings.Contains(out.String(), part) {
+			t.Fatalf("missing %q in %q", part, out.String())
+		}
+	}
+}
+
+func TestEndToEndChildren(t *testing.T) {
+	var out bytes.Buffer
+	log := newLogger(t, logger.Config{Output: &out})
+	fields := []logger.Field{logger.Str("name", "parent")}
+	parent := log.With(fields...)
+	fields[0] = logger.Str("name", "changed")
+	child := parent.With(logger.Int("port", 80))
+	child.Info("child", logger.Str("name", "local"))
+	parent.Info("parent")
+	log.Info("root")
+	if strings.Count(out.String(), `"name":`) != 2 {
+		t.Fatalf("unexpected name count in %s", out.String())
+	}
+	events := readEvents(t, &out)
+	if len(events) != 3 || events[0]["name"] != "local" || events[0]["port"] != float64(80) ||
+		events[1]["name"] != "parent" || events[1]["port"] != nil || events[2]["name"] != nil {
+		t.Fatalf("child fields escaped their scope: %v", events)
+	}
+}
+
+type redactor struct{}
+
+func (redactor) Transform(r logger.Record) logger.Record {
+	r.Message = strings.ToUpper(r.Message)
+	for i, field := range r.Fields {
+		if field.Key == "token" {
+			r.Fields[i].Value = "hidden"
+		}
+	}
+	return r
+}
+
+type lineFormat struct{ err error }
+
+func (f lineFormat) Format(r logger.Record) ([]byte, error) {
+	return fmt.Appendf(nil, "%s %s %s\n", r.Level, r.Message, r.Fields[0].Value), f.err
+}
+
+func TestEndToEndTransformAndFormat(t *testing.T) {
+	var out bytes.Buffer
+	log := newLogger(t, logger.Config{Output: &out, Formatter: lineFormat{}, Transform: redactor{}})
+	fields := []logger.Field{logger.Str("token", "original")}
+	log.Info("start", fields...)
+	log.With(fields...).Warn("stop")
+	if got := out.String(); got != "info START hidden\nwarn STOP hidden\n" || fields[0].Value != "original" {
+		t.Fatalf("output %q, caller fields %v", got, fields)
+	}
+}
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestEndToEndFailures(t *testing.T) {
+	failure := errors.New("output failed")
+	for _, test := range []struct {
+		name string
+		cfg  logger.Config
+		want error
+	}{
+		{"JSON", logger.Config{Output: failingWriter{failure}}, failure},
+		{"text", logger.Config{Format: logger.FormatText, Output: failingWriter{failure}}, failure},
+		{"short", logger.Config{Output: failingWriter{}}, io.ErrShortWrite},
+		{"formatter", logger.Config{Formatter: lineFormat{failure}}, failure},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var out bytes.Buffer
+			if test.cfg.Output == nil {
+				test.cfg.Output = &out
+			}
+			var failures []error
+			test.cfg.OnError = func(err error) { failures = append(failures, err) }
+			log := newLogger(t, test.cfg)
+			log.Info("write", logger.Str("key", "value"))
+			if len(failures) != 1 || !errors.Is(failures[0], test.want) || out.Len() != 0 {
+				t.Fatalf("failures %v, output %q", failures, out.String())
+			}
+		})
+	}
+}
+
+type capture struct {
+	level   logger.Level
+	message string
+	fields  []logger.Field
+}
+
+func (*capture) IsEnabled(level logger.Level) bool { return level >= logger.LevelInfo }
+func (c *capture) Log(level logger.Level, message string, fields ...logger.Field) {
+	c.level, c.message, c.fields = level, message, slices.Clone(fields)
+}
+
+func TestEndToEndReplaceBackend(t *testing.T) {
+	var backend capture
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	parent := logger.WithLogger(ctx, &backend)
+	log := logger.GetLogger(parent).With(logger.Int("job", 5))
+	child := logger.WithLogger(parent, log)
+	logger.GetLogger(child).Error("failed", logger.Bool("retry", true))
+	logger.GetLogger(child).Debug("ignored")
+	logger.GetLogger(logger.WithLogger(child, nil)).Info("masked")
+	cancel()
+	if child.Err() != context.Canceled || logger.GetLogger(child) != log || backend.level != logger.LevelError ||
+		backend.message != "failed" || !reflect.DeepEqual(backend.fields, []logger.Field{logger.Int("job", 5), logger.Bool("retry", true)}) {
+		t.Fatalf("context %v, record %+v", child.Err(), backend)
+	}
+	for _, ctx := range []context.Context{nil, t.Context(), logger.WithLogger(child, (*logger.Logger)(nil))} {
+		if logger.GetLogger(ctx).With(logger.Int("key", 1)).IsEnabled(logger.LevelError) {
+			t.Fatal("missing logger was enabled")
+		}
+	}
+}
+
+func TestEndToEndConcurrentChildren(t *testing.T) {
+	var out bytes.Buffer
+	log := newLogger(t, logger.Config{Output: &out, Transform: redactor{}}).With(logger.Str("token", "secret"))
+	const workers = 32
+	var group sync.WaitGroup
+	for i := range workers {
+		group.Go(func() { log.With(logger.Int("id", i)).Info("done") })
+	}
+	group.Wait()
+	seen := make(map[any]bool)
+	for _, event := range readEvents(t, &out) {
+		if event["token"] != "hidden" || seen[event["id"]] {
+			t.Fatalf("unexpected event %v", event)
+		}
+		seen[event["id"]] = true
+	}
+	if len(seen) != workers {
+		t.Fatalf("received %d events", len(seen))
+	}
+}
+
+func TestEndToEndInvalidConfig(t *testing.T) {
+	for _, cfg := range []logger.Config{
+		{Level: logger.LevelTrace - 1}, {Level: logger.LevelDisabled + 1},
+		{Format: "unknown"}, {Format: logger.FormatJSON, Formatter: lineFormat{}},
+	} {
+		if log, err := logger.New(cfg); err == nil || log != nil {
+			t.Errorf("accepted %+v", cfg)
+		}
+	}
+}
+
+func TestEndToEndTypedNilError(t *testing.T) {
+	var out bytes.Buffer
+	log := newLogger(t, logger.Config{Output: &out})
+	var err *os.PathError
+	log.Error("typed nil", logger.Err(err))
+	events := readEvents(t, &out)
+	if len(events) != 1 || events[0]["error"] != nil {
+		t.Fatalf("unexpected error: %v", events)
+	}
+}
+
+func TestEndToEndSingleTextLine(t *testing.T) {
+	var out bytes.Buffer
+	log := newLogger(t, logger.Config{Format: logger.FormatText, Output: &out})
+	log.Info("received\nforged", logger.Str("key\r", "value\x1b[31m"), logger.Err(errors.New("line\nbreak")))
+	if strings.Count(out.String(), "\n") != 1 || strings.ContainsAny(out.String(), "\r\x1b") {
+		t.Fatalf("unsafe text event %q", out.String())
+	}
+}
+
+type retryWriter struct {
+	bytes.Buffer
+	attempts int
+}
+
+func (w *retryWriter) Write(line []byte) (int, error) {
+	w.attempts++
+	if w.attempts == 1 {
+		return 0, io.ErrShortWrite
+	}
+	return w.Buffer.Write(line)
+}
+
+func TestEndToEndWriteErrorUnlocksOutput(t *testing.T) {
+	for _, format := range []logger.Format{logger.FormatJSON, logger.FormatText} {
+		t.Run(string(format), func(t *testing.T) {
+			var out retryWriter
+			var log *logger.Logger
+			log = newLogger(t, logger.Config{Output: &out, Format: format, OnError: func(error) { log.Warn("recovered") }})
+			done := make(chan struct{})
+			go func() { defer close(done); log.Info("initial") }()
+			select {
+			case <-done:
+				if out.attempts != 2 || !strings.Contains(out.String(), "recovered") {
+					t.Fatalf("output %q", out.String())
+				}
+			case <-time.After(time.Second):
+				t.Fatal("write error handler blocked on the logger")
+			}
+		})
+	}
+}
+
+func TestEndToEndDefaultErrorReport(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	original := os.Stderr
+	os.Stderr = file
+	defer func() { os.Stderr = original }()
+	log := newLogger(t, logger.Config{Output: failingWriter{errors.New("private output details")}})
+	log.Info("private message")
+	got, err := os.ReadFile(file.Name())
+	if err != nil || string(got) != "logger: cannot write event\n" {
+		t.Fatalf("report %q, error %v", got, err)
+	}
+}
+
+func TestLevelString(t *testing.T) {
+	if got := logger.Level(99).String(); got != "level(99)" {
+		t.Fatalf("unknown level %q", got)
+	}
+}

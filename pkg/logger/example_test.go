@@ -1,0 +1,40 @@
+package logger_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/yohimik/kit/pkg/logger"
+)
+
+func ExampleNew() {
+	log, err := logger.New(logger.Config{
+		Output: os.Stdout,
+		Now:    func() time.Time { return time.Unix(0, 0).UTC() },
+	})
+	if err != nil {
+		panic(err)
+	}
+	child := log.With(logger.Str("service", "api"))
+	ctx := logger.WithLogger(context.Background(), child)
+	logger.GetLogger(ctx).Info("listening", logger.Int("port", 8080))
+	// Output:
+	// {"level":"info","time":"1970-01-01T00:00:00Z","message":"listening","service":"api","port":8080}
+}
+
+type console struct{}
+
+func (console) IsEnabled(level logger.Level) bool { return level >= logger.LevelWarn }
+
+func (console) Log(level logger.Level, message string, fields ...logger.Field) {
+	fmt.Println(level, message, fields[0].Value)
+}
+
+func ExampleWrap() {
+	log := logger.Wrap(console{}).With(logger.Str("queue", "inbox"))
+	log.Info("ready")
+	log.Warn("retrying")
+	// Output: warn retrying inbox
+}

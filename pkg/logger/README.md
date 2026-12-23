@@ -1,0 +1,89 @@
+# logger
+
+Write structured events to an `io.Writer`. Import `github.com/yohimik/kit/pkg/logger`.
+The zero `logger.Config` writes JSON at info and above to standard error.
+
+```go
+log, err := logger.New(logger.Config{
+    Level:  logger.LevelDebug,
+    Format: logger.FormatJSON,
+    Output: os.Stdout,
+})
+if err != nil {
+    return err
+}
+api := log.With(logger.Str("service", "api"))
+api.Info("listening", logger.Int("port", 8080))
+```
+
+```json
+{"level":"info","time":"2026-01-02T03:04:05Z","message":"listening","service":"api","port":8080}
+```
+
+Use `Trace`, `Debug`, `Info`, `Warn` and `Error` in increasing order of severity.
+Use `Log(level, message, fields...)` when the level varies. `LevelDisabled` turns logging off.
+Check `IsEnabled` before computing expensive fields. Disabled events skip the clock, transform, formatter and writer.
+
+## Pass a logger through a context
+
+```go
+ctx = logger.WithLogger(ctx, api.With(logger.Str("region", "west")))
+logger.GetLogger(ctx).Warn("retrying", logger.Int("attempt", 2))
+```
+
+- `With` copies the field list. Parent and sibling loggers keep their own fields. Keep referenced values such as maps immutable while in use.
+- `WithLogger(ctx, nil)` disables inherited logging. `GetLogger` returns a silent logger for missing or nil contexts.
+  Use `LookupLogger` to distinguish a missing logger from one explicitly disabled.
+- A logger and its children serialize writes to their shared output. If several independent loggers share a writer, make that writer safe for concurrent calls.
+  The caller owns flushing and closing it.
+
+## Choose a format
+
+`FormatJSON` uses zerolog. `FormatText` uses Go's text handler to quote keys and values and keep each event on one line.
+Both reserve `time`, `level` and `message`. Text also reserves `msg`. For repeated keys the last value wins.
+Pass `Now: source.Now` to use a [Kit clock](../clock) for event timestamps.
+
+Use `Str`, `Int`, `Int64`, `Uint64`, `Float64`, `Bool`, `Time`, `Duration` and `Err` for common fields.
+`Err` uses the key `error`. JSON durations default to milliseconds. Use `Any` for other values.
+Keep credentials, raw flag values and private error details out of events.
+
+## Transform or format an event
+
+Set `Config.Transform` to a `Transformx` to edit the event before encoding. The transform receives a shallow copy of all fields,
+including those inherited from parents. It runs after the level check.
+
+```go
+type redactor struct{}
+
+func (redactor) Transform(r logger.Record) logger.Record {
+    for i, field := range r.Fields {
+        if field.Key == "token" {
+            r.Fields[i].Value = "hidden"
+        }
+    }
+    return r
+}
+```
+
+For a custom encoding, leave `Format` empty and supply a `Formatterx`. Its `Format(logger.Record) ([]byte, error)`
+method receives the transformed fields in order, including repeated keys. Treat them as read-only.
+Return the complete event with any required line terminator. Returning an error discards the bytes.
+
+`OnError` receives formatter failures, write errors and `io.ErrShortWrite`. The default prints a short diagnostic to standard error
+without including the event or the underlying error. Avoid reporting persistent failures through the failing output.
+All hooks run synchronously and must support concurrent calls. See the [integration tests](integration_test.go).
+
+## Use another backend
+
+Accept `logger.Loggerx` when you only need `IsEnabled(logger.Level) bool` and `Log(logger.Level, string, ...logger.Field)`.
+Use `logger.Wrap(backend)` for child loggers and level shortcuts. The backend receives inherited fields first, followed by
+event fields. Copy fields you need to keep after the call. The [examples](example_test.go) use both a custom backend and the default encoder.
+
+## Performance
+
+Run the package benchmarks and [JSON comparison](benchmarks) from the repository root.
+
+```sh
+dispat exec bench --for space:pkg --in pkg:logger
+dispat exec compare --for space:pkg --in pkg:logger
+```

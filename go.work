@@ -9,6 +9,10 @@ use (
 	./pkg/flags/benchmarks
 	./pkg/graceful
 	./pkg/graceful/benchmarks
+	./pkg/logger
+	./pkg/logger/benchmarks
 	./pkg/pubsub
 	./pkg/pubsub/benchmarks
+	./pkg/service
+	./pkg/service/benchmarks
 )

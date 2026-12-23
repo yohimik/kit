@@ -8,6 +8,7 @@ spaces:
 
 dependencies:
   graceful: pubsub
+  service: [clock, config, flags, graceful, logger, pubsub]
 
 concurrency: [0, 1]
 

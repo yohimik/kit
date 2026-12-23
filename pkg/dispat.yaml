@@ -15,6 +15,18 @@ packages:
         cp go.mod "$temp/go.mod"
         go mod edit -modfile="$temp/go.mod" -replace="github.com/yohimik/kit/pkg/pubsub=$PWD/../pubsub"
         go mod tidy -modfile="$temp/go.mod" -diff
+  service:
+    # Check the coordinated versions before their tags are available.
+    scripts:
+      go-mod-tidy: |-
+        set -eu
+        temp=$(mktemp -d)
+        trap 'rm -rf "$temp"' EXIT
+        cp go.mod go.sum "$temp/"
+        for provider in clock config flags graceful logger pubsub; do
+          go mod edit -modfile="$temp/go.mod" -replace="github.com/yohimik/kit/pkg/$provider=$PWD/../$provider"
+        done
+        go mod tidy -modfile="$temp/go.mod" -diff
 
 scripts:
   vet: &vet go vet ./...
