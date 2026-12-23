@@ -18,7 +18,7 @@ import (
 const (
 	activePackageMode   = 0
 	packageFormat       = "package %s\n\nimport kitconfig \"github.com/yohimik/kit/pkg/config\"\n"
-	tableFormat         = "\nfunc %s(dst *%s) kitconfig.Fields {\nreturn kitconfig.Fields{\n"
+	tableFormat         = "\nfunc %s(" + destinationName + " *%s) kitconfig.Fields {\nreturn kitconfig.Fields{\n"
 	tableDocFormat      = "\n// %s binds configuration keys to a %s destination."
 	fieldFormat         = "%q: %s,\n"
 	tableEnd            = "}\n}\n"
@@ -43,7 +43,7 @@ const (
 type generator struct {
 	opts    options
 	structs map[string]*ast.StructType
-	names   map[string]token.Pos
+	names   map[string]token.Token
 	tables  map[string]string
 	queue   []string
 }
@@ -55,7 +55,7 @@ func generate(dir string, opts options) ([]byte, error) {
 	}
 	g := generator{
 		opts: opts, structs: make(map[string]*ast.StructType),
-		names: make(map[string]token.Pos), tables: make(map[string]string),
+		names: make(map[string]token.Token), tables: make(map[string]string),
 	}
 	files := token.NewFileSet()
 	for _, name := range slices.Concat(pkg.GoFiles, pkg.CgoFiles) {
@@ -68,7 +68,7 @@ func generate(dir string, opts options) ([]byte, error) {
 		}
 		g.index(file)
 	}
-	if g.names[importAlias].IsValid() {
+	if _, exists := g.names[importAlias]; exists {
 		return nil, fmt.Errorf(nameConflictFormat, importAlias)
 	}
 	if g.structs[opts.root] == nil {
@@ -91,19 +91,19 @@ func (g *generator) index(file *ast.File) {
 		switch decl := decl.(type) {
 		case *ast.FuncDecl:
 			if decl.Recv == nil {
-				g.names[decl.Name.Name] = decl.Pos()
+				g.names[decl.Name.Name] = token.FUNC
 			}
 		case *ast.GenDecl:
 			for _, spec := range decl.Specs {
 				switch spec := spec.(type) {
 				case *ast.TypeSpec:
-					g.names[spec.Name.Name] = spec.Pos()
+					g.names[spec.Name.Name] = token.TYPE
 					if spec.TypeParams == nil {
 						g.structs[spec.Name.Name], _ = ast.Unparen(spec.Type).(*ast.StructType)
 					}
 				case *ast.ValueSpec:
 					for _, name := range spec.Names {
-						g.names[name.Name] = name.Pos()
+						g.names[name.Name] = decl.Tok
 					}
 				}
 			}
@@ -126,7 +126,7 @@ func (g *generator) table(name string) string {
 
 func (g *generator) writeTable(code *strings.Builder, name string) error {
 	fn := g.tables[name]
-	if g.names[fn].IsValid() {
+	if _, exists := g.names[fn]; exists {
 		return fmt.Errorf(nameConflictFormat, fn)
 	}
 	if ast.IsExported(fn) {
@@ -139,7 +139,8 @@ func (g *generator) writeTable(code *strings.Builder, name string) error {
 		if err != nil {
 			return fmt.Errorf(invalidTagFormat, name, g.opts.tag)
 		}
-		if tag == ignoredKey {
+		keyName, options, _ := strings.Cut(tag, optionSeparator)
+		if keyName == ignoredKey {
 			continue
 		}
 		if len(field.Names) == noNames {
@@ -149,12 +150,12 @@ func (g *generator) writeTable(code *strings.Builder, name string) error {
 			if !ident.IsExported() {
 				continue
 			}
-			key := config.Fold(firstName(tag, ident.Name))
+			key := config.Fold(firstName(keyName, ident.Name))
 			if previous, ok := keys[key]; ok {
 				return fmt.Errorf(keyConflictFormat, name, previous, name, ident.Name, key)
 			}
 			keys[key] = ident.Name
-			setter, err := g.setter(field.Type, destinationPrefix+ident.Name)
+			setter, err := g.fieldSetter(field.Type, destinationPrefix+ident.Name, options)
 			if err != nil {
 				return fmt.Errorf(fieldErrorFormat, name, ident.Name, err)
 			}
@@ -190,9 +191,7 @@ func readTag(literal *ast.BasicLit, key string) (string, error) {
 			return emptyName, err
 		}
 		if name == key {
-			value, err := strconv.Unquote(quoted)
-			name, _, _ := strings.Cut(value, optionSeparator)
-			return name, err
+			return strconv.Unquote(quoted)
 		}
 		tags = rest[len(quoted):]
 	}

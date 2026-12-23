@@ -1,9 +1,15 @@
 package example
 
+import (
+	"strings"
+
+	"github.com/yohimik/kit/pkg/config"
+)
+
 //go:generate go run github.com/yohimik/kit/pkg/config/cmd/configgen -type Config
 
 type Config struct {
-	Name     string `json:"other" config:"displayName,omitempty"`
+	Name     string `json:"other" config:"displayName,omitempty,setter=setName"`
 	Ports    map[string]int
 	Enabled  map[string]bool
 	Env      map[string]string
@@ -17,4 +23,15 @@ type Config struct {
 	Retries  []int
 	Skip     chan int `config:"-"`
 	internal func()
+}
+
+func setName(dst *string) config.Setter {
+	return func(value any, at string) error {
+		name, err := config.WeakString(value, at)
+		if err != nil {
+			return err
+		}
+		*dst = strings.TrimSpace(name)
+		return nil
+	}
 }

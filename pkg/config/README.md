@@ -252,13 +252,17 @@ if err := config.DecodeObject(values, "", ConfigFields(&dst)); err != nil {
 
 - `-type Config` creates `ConfigFields` and private tables for reachable structs in the same package.
   The generator reads the active non-test Go files. Use named fields and non-generic struct declarations.
-- Exported fields use their Go name unless the tag supplies a name. The generator reads the part before the first comma.
+- Exported fields use their Go name unless the tag supplies a name before the first comma.
   Use `config:"-"` to skip a field or `-tag json` to read JSON tags instead. Two names with the same `Fold` fail generation.
 - The supported types are `string`, `int`, `bool`, `*bool`, `[]string`, `[]int`, local structs, pointers to those structs and
   slices of those structs. String-keyed maps can hold any of these types or further string-keyed maps.
   `map[string]any` and `map[string]interface{}` use `RawMap`. The decoder preserves the spelling of map entries.
-- For a custom setter, skip the field and add its setter to the returned table before decoding.
-  Unsupported types fail generation with the field name. No reflection or generator dependency is needed at runtime.
+- Use `config:",setter=setTimeout"` to select a local function for a field. For a field of type `T`,
+  declare `func setTimeout(dst *T) config.Setter` in the same package. The generated table calls
+  `setTimeout(&dst.Timeout)` for a field named `Timeout`. This also works for types without a built-in setter.
+  Supply a name before the comma to rename the key. See the [service logger settings](../service/log_settings.go).
+- The generator rejects missing or repeated setter names. The Go compiler checks the function signature.
+  Unsupported types without a setter fail generation with the field name. Decoding uses no reflection.
 - `-output fields.go` selects a file in the same directory. The generator only replaces its own output for the selected type.
   See the [consumer example](cmd/configgen/testdata) for recursive maps, references and overrides.
 

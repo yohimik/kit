@@ -143,7 +143,13 @@ func TestEndToEndInvalidLoggerSettings(t *testing.T) {
 		`{"logger":{"omitStack":"private"}}`,
 		`{"logger":{"batchSize":-1}}`,
 		`{"logger":{"batchSize":true}}`,
+		`{"logger":{"batchSize":1.5}}`,
+		`{"logger":{"batchSize":"0x10"}}`,
 		`{"logger":{"flushInterval":"private"}}`,
+		`{"logger":{"flushInterval":"-1s"}}`,
+		`{"logger":{"flushInterval":0}}`,
+		`{"logger":{"output":"private"}}`,
+		`{"logger":{"format":"json","FORMAT":"text"}}`,
 		`{"logger":{"unknown":"private"}}`,
 		`{"logger":{"level":"info"},"LOGGER":{"level":"warn"}}`,
 	} {
@@ -386,6 +392,55 @@ func TestEndToEndStopWaitsForAutomaticFlush(t *testing.T) {
 		<-done
 		if !errors.Is(s.FlushError(), io.ErrClosedPipe) {
 			t.Error("lost automatic flush error")
+		}
+	})
+}
+
+func TestEndToEndGeneratedLogSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "service.json")
+	if err := os.WriteFile(path, []byte(`{
+		"LoGgEr":{"level":null,"FORMAT":"text","flushInterval":"1s","omitStack":false},
+		"worker":{"queue":"fast"}
+	}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		s := service.New(service.Options{
+			Name: "worker", ConfigPath: path,
+			LogConfig: logger.Options{
+				Output: &out, Level: logger.LevelWarn, Format: logger.FormatJSON,
+				OmitStack: true, BatchSize: 1, FlushInterval: time.Hour,
+			},
+			Sources: config.Sources{Environment: config.EnvBinding{
+				Prefix: "APP_", Keys: []string{"logger.batchSize"}, Environ: []string{"APP_LOGGER_BATCHSIZE=08"},
+			}},
+		})
+		defer s.Stop()
+		if err := s.Load(); err != nil {
+			t.Fatal(err)
+		}
+		if s.Settings()["worker"].(map[string]any)["queue"] != "fast" {
+			t.Fatal("logger decoding consumed application settings")
+		}
+		log := s.Logger()
+		log.Info("filtered")
+		for range 7 {
+			log.Warn("pending")
+		}
+		if out.Len() != 0 {
+			t.Fatalf("unexpected flush or level change: %s", out.String())
+		}
+		log.Warn("full")
+		if strings.Count(out.String(), "level=warn") != 8 {
+			t.Fatalf("wrong batch or format: %s", out.String())
+		}
+		out.Reset()
+		log.Error("failed", logger.Err(errors.New("read")))
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if !strings.Contains(out.String(), "service=worker") || !strings.Contains(out.String(), "stack=") {
+			t.Fatalf("missing timed error trace: %s", out.String())
 		}
 	})
 }

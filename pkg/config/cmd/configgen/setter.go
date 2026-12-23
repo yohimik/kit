@@ -1,37 +1,46 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
+	"strings"
 )
 
 const (
-	destinationPrefix  = "dst."
-	stringType         = "string"
-	intType            = "int"
-	boolType           = "bool"
-	optionalBoolType   = "*bool"
-	stringsType        = "[]string"
-	intsType           = "[]int"
-	anyType            = "any"
-	emptyInterfaceType = "interface{}"
-	stringSetter       = "kitconfig.String(&%s)"
-	intSetter          = "kitconfig.Int(&%s)"
-	boolSetter         = "kitconfig.Bool(&%s)"
-	optionalBoolSetter = "kitconfig.BoolPtr(&%s)"
-	stringsSetter      = "kitconfig.Strings(&%s)"
-	intsSetter         = "kitconfig.Ints(&%s)"
-	valueSetter        = "func(value any, at string) error { return kitconfig.DecodeObject(value, at, %s(&%s)) }"
-	objectSetter       = "kitconfig.Object(&%s, %s)"
-	listSetter         = "kitconfig.ObjectList(&%s, %s)"
-	objectMapSetter    = "kitconfig.ObjectMap(&%s, %s)"
-	rawMapSetter       = "kitconfig.RawMap(&%s)"
-	stringMapSetter    = "kitconfig.StringMap(&%s)"
-	intMapSetter       = "kitconfig.MapOf(&%s, kitconfig.WeakInt)"
-	boolMapSetter      = "kitconfig.MapOf(&%s, kitconfig.WeakBool)"
-	mapItem            = "item"
-	mapSetter          = `kitconfig.MapOf(&%s, func(value any, at string) (%s, error) {
+	destinationName      = "dst"
+	destinationPrefix    = destinationName + "."
+	initName             = "init"
+	setterOption         = "setter"
+	assignmentSeparator  = "="
+	customSetterFormat   = "%s(&%s)"
+	invalidSetterMessage = "setter must name one function declared in the current package"
+	stringType           = "string"
+	intType              = "int"
+	boolType             = "bool"
+	optionalBoolType     = "*bool"
+	stringsType          = "[]string"
+	intsType             = "[]int"
+	anyType              = "any"
+	emptyInterfaceType   = "interface{}"
+	stringSetter         = "kitconfig.String(&%s)"
+	intSetter            = "kitconfig.Int(&%s)"
+	boolSetter           = "kitconfig.Bool(&%s)"
+	optionalBoolSetter   = "kitconfig.BoolPtr(&%s)"
+	stringsSetter        = "kitconfig.Strings(&%s)"
+	intsSetter           = "kitconfig.Ints(&%s)"
+	valueSetter          = "func(value any, at string) error { return kitconfig.DecodeObject(value, at, %s(&%s)) }"
+	objectSetter         = "kitconfig.Object(&%s, %s)"
+	listSetter           = "kitconfig.ObjectList(&%s, %s)"
+	objectMapSetter      = "kitconfig.ObjectMap(&%s, %s)"
+	rawMapSetter         = "kitconfig.RawMap(&%s)"
+	stringMapSetter      = "kitconfig.StringMap(&%s)"
+	intMapSetter         = "kitconfig.MapOf(&%s, kitconfig.WeakInt)"
+	boolMapSetter        = "kitconfig.MapOf(&%s, kitconfig.WeakBool)"
+	mapItem              = "item"
+	mapSetter            = `kitconfig.MapOf(&%s, func(value any, at string) (%s, error) {
 		var item %s
 		err := %s(value, at)
 		return item, err
@@ -39,6 +48,24 @@ const (
 	unsupportedTypeFormat = "unsupported field type %s"
 	mapKeyErrorFormat     = "map key must be string, got %s"
 )
+
+func (g *generator) fieldSetter(expr ast.Expr, dst, options string) (string, error) {
+	var setter string
+	for option := range strings.SplitSeq(options, optionSeparator) {
+		key, name, _ := strings.Cut(option, assignmentSeparator)
+		if key != setterOption {
+			continue
+		}
+		if setter != emptyName || g.names[name] != token.FUNC || name == blankName || name == initName || name == destinationName {
+			return emptyName, errors.New(invalidSetterMessage)
+		}
+		setter = name
+	}
+	if setter != emptyName {
+		return fmt.Sprintf(customSetterFormat, setter, dst), nil
+	}
+	return g.setter(expr, dst)
+}
 
 func (g *generator) setter(expr ast.Expr, dst string) (string, error) {
 	expr = ast.Unparen(expr)

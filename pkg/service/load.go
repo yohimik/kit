@@ -4,8 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"slices"
-	"strconv"
-	"time"
 
 	"github.com/yohimik/kit/pkg/config"
 	"github.com/yohimik/kit/pkg/logger"
@@ -13,17 +11,7 @@ import (
 
 const (
 	loggerKey             = "logger"
-	levelKey              = "level"
-	formatKey             = "format"
-	omitStackKey          = "omitstack"
-	batchSizeKey          = "batchsize"
-	flushIntervalKey      = "flushinterval"
-	invalidIntervalType   = "a duration such as 250ms"
-	invalidBatchType      = "a nonnegative event count"
-	invalidFormatType     = "json or text"
 	missingKey            = ""
-	minimumBatchSize      = 0
-	minimumInterval       = 0
 	loadFailedEvent       = "service.load.failed"
 	pathKey               = "path"
 	reasonKey             = "reason"
@@ -127,54 +115,16 @@ func readLogConfig(values map[string]any, cfg logger.Options) (logger.Options, e
 	if section == nil {
 		return cfg, nil
 	}
-	err := config.DecodeObject(section, loggerKey, config.Fields{
-		omitStackKey: config.Bool(&cfg.OmitStack),
-		levelKey: func(value any, at string) error {
-			name, err := config.WeakString(value, at)
-			if err != nil {
-				return err
-			}
-			cfg.Level, err = logger.ParseLevel(name)
-			return err
-		},
-		formatKey: func(value any, at string) error {
-			format, ok := value.(string)
-			if !ok || (logger.Format(format) != logger.FormatJSON && logger.Format(format) != logger.FormatText) {
-				return config.Wants(at, invalidFormatType)
-			}
-			cfg.Format = logger.Format(format)
-			return nil
-		},
-		batchSizeKey: func(value any, at string) error {
-			size, err := parseBatchSize(value, at)
-			if err != nil || size < minimumBatchSize {
-				return config.Wants(at, invalidBatchType)
-			}
-			cfg.BatchSize = size
-			return nil
-		},
-		flushIntervalKey: func(value any, at string) error {
-			text, _ := value.(string)
-			interval, err := time.ParseDuration(text)
-			if err != nil || interval < minimumInterval {
-				return config.Wants(at, invalidIntervalType)
-			}
-			cfg.FlushInterval = interval
-			return nil
-		},
-	})
-	return cfg, err
-}
-
-func parseBatchSize(value any, at string) (int, error) {
-	switch size := value.(type) {
-	case string:
-		return strconv.Atoi(size)
-	case int, int64, float64:
-		return config.WeakInt(size, at)
-	default:
-		return minimumBatchSize, config.Wants(at, invalidBatchType)
+	settings := logSettings{
+		Level: cfg.Level, Format: cfg.Format, OmitStack: cfg.OmitStack,
+		BatchSize: cfg.BatchSize, FlushInterval: cfg.FlushInterval,
 	}
+	if err := config.DecodeObject(section, loggerKey, logSettingsFields(&settings)); err != nil {
+		return cfg, err
+	}
+	cfg.Level, cfg.Format, cfg.OmitStack = settings.Level, settings.Format, settings.OmitStack
+	cfg.BatchSize, cfg.FlushInterval = settings.BatchSize, settings.FlushInterval
+	return cfg, nil
 }
 
 // Settings returns a copy of the merged settings, or nil before a successful Load.

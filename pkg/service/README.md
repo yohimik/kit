@@ -84,6 +84,12 @@ A `worker.json` file can contain both logger settings and application settings.
 
 See the [startup tests](load_test.go) for override order, retries and shutdown during a load.
 
+The [logger settings](log_settings.go) declare which options configuration files, environment variables and flags
+can set. The [generated field map](log_settings_fields.gen.go) uses the service's validators for levels, formats,
+decimal batch sizes and durations. Output writers, clocks and hooks come from `LogConfig`.
+After changing the fields or tags, run `go generate ./pkg/service` from the repository root and commit the updated map.
+Applications can build and run the service without running the generator.
+
 ## Share dependencies
 
 Each method returns the dependency passed in the corresponding `Options` field or the default below.

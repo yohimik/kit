@@ -13,7 +13,7 @@ import (
 func TestLoad(t *testing.T) {
 	files := map[string]string{
 		"app.yaml": `
-DISPLAYNAME: worker
+DISPLAYNAME: " worker "
 ports: {HTTP: "80"}
 enabled: {cache: "yes"}
 env: {PATH: bin}
@@ -72,6 +72,7 @@ func TestValidation(t *testing.T) {
 		{"ports", map[string]any{"bad": 1.5}, "app.ports.bad", nil},
 		{"labels", map[string]any{"group": map[string]any{"names": []any{1, []any{}}}}, "app.labels.group.names[1]", nil},
 		{"skip", true, "app.skip", config.ErrUnknownKey},
+		{"displayName", []any{}, "app.displayName", nil},
 		{"internal", true, "app.internal", config.ErrUnknownKey},
 	} {
 		dst := Config{Ports: map[string]int{"original": 1}}
