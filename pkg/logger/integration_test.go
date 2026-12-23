@@ -213,9 +213,28 @@ func TestEndToEndReplaceBackend(t *testing.T) {
 		backend.message != "failed" || !reflect.DeepEqual(backend.fields, []logger.Field{logger.Int("job", 5), logger.Bool("retry", true)}) {
 		t.Fatalf("context %v, record %+v", child.Err(), backend)
 	}
-	for _, ctx := range []context.Context{nil, t.Context(), logger.WithLogger(child, (*logger.Logger)(nil))} {
-		if logger.GetLogger(ctx).With(logger.Int("key", 1)).IsEnabled(logger.LevelError) {
-			t.Fatal("missing logger was enabled")
+	for _, disabled := range []logger.Loggerx{nil, (*logger.Logger)(nil), logger.Nop()} {
+		masked := logger.WithLogger(child, disabled)
+		log, ok := logger.LookupLogger(masked)
+		if !ok || logger.GetLogger(masked) != log || log.IsEnabled(logger.LevelError) {
+			t.Fatal("explicitly disabled logger lost its override")
+		}
+	}
+}
+
+func TestEndToEndDefaultRootLogger(t *testing.T) {
+	root := logger.Root()
+	if !root.IsEnabled(logger.LevelInfo) || root.IsEnabled(logger.LevelDebug) {
+		t.Fatal("expected the default info threshold")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, ctx := range []context.Context{nil, context.Background(), t.Context(), ctx} {
+		if log, ok := logger.LookupLogger(ctx); ok || log != nil {
+			t.Fatal("lookup reported an explicitly attached logger")
+		}
+		if logger.GetLogger(ctx) != root {
+			t.Fatal("missing logger did not resolve to the shared root")
 		}
 	}
 }

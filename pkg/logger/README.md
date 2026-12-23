@@ -63,8 +63,10 @@ logger.GetLogger(ctx).Warn("retrying", logger.Int("attempt", 2))
 ```
 
 - `With` copies the field list. Parent and sibling loggers keep their own fields. Keep referenced values such as maps immutable while in use.
-- `WithLogger(ctx, nil)` disables inherited logging. `GetLogger` returns a silent logger for missing or nil contexts.
-  Use `LookupLogger` to distinguish a missing logger from one explicitly disabled.
+- `GetLogger(nil)` and `GetLogger(ctx)` without an attached logger return the same `Root()` logger.
+  It writes JSON at info and above to standard error.
+- `WithLogger(ctx, nil)` explicitly disables logging, including the root fallback.
+  Use `LookupLogger` to check for an attached logger without falling back to the root.
 - A logger and its children serialize writes to their shared output. If several independent loggers share a writer, make that writer safe for concurrent calls.
   The caller owns flushing and closing it.
 

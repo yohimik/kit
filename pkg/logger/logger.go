@@ -140,12 +140,25 @@ func LookupLogger(ctx context.Context) (*Logger, bool) {
 	return log, ok
 }
 
-// GetLogger retrieves the context logger or a silent logger for nil or missing contexts.
+var rootLogger = newRootLogger()
+
+func newRootLogger() *Logger {
+	log, err := New(Config{})
+	if err != nil {
+		panic(err)
+	}
+	return log
+}
+
+// Root returns the shared logger that writes JSON at info and above to standard error.
+func Root() *Logger { return rootLogger }
+
+// GetLogger returns the attached logger or Root for nil contexts and contexts without a logger.
 func GetLogger(ctx context.Context) *Logger {
 	if log, ok := LookupLogger(ctx); ok {
 		return log
 	}
-	return Nop()
+	return Root()
 }
 
 // ParseLevel parses a lower-case level name without including invalid input in errors.
