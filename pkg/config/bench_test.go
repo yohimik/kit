@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -428,5 +429,45 @@ func BenchmarkUnmatchedEnvironment(b *testing.B) {
 		if overrides, err := binding.Overrides(ctx); overrides != nil || err != nil {
 			b.Fatalf("unexpected overrides %v, %v", overrides, err)
 		}
+	}
+}
+
+// Keep file I/O out of the measurement. The wide fixtures include an
+// unrelated list that must not be decoded a second time to check ownership.
+func newEditBenchmarkLoader(path, body string) *Loader {
+	files := map[string][]byte{
+		path: []byte(body),
+		filepath.Join(filepath.Dir(path), "db.json"): []byte(`{"port":80}`),
+	}
+	return NewLoader(Options{ReadFile: func(name string) ([]byte, error) {
+		content, ok := files[name]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return content, nil
+	}})
+}
+
+func BenchmarkResolveEdit(b *testing.B) {
+	for _, tc := range []struct{ name, path, body string }{
+		{"JSON", "app.json", `{"db":{"$ref":"db.json"},"local":"here"}`},
+		{"YAML", "app.yaml", "db: {$ref: db.json}\nlocal: here\n"},
+		{"JSONWide", "app.json", `{"db":{"$ref":"db.json"},"data":[` + strings.Repeat("123,", 2000) + "0]}"},
+		{"YAMLWide", "app.yaml", "db: {$ref: db.json}\ndata: [" + strings.Repeat("123,", 2000) + "0]\n"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			path := filepath.Join(b.TempDir(), tc.path)
+			want := filepath.Join(filepath.Dir(path), "db.json")
+			l := newEditBenchmarkLoader(path, tc.body)
+			ctx := b.Context()
+			keys := []string{"db", "port"}
+			b.ReportAllocs()
+			for b.Loop() {
+				owner, rest, err := l.ResolveEdit(ctx, path, keys)
+				if err != nil || owner != want || !slices.Equal(rest, keys[1:]) {
+					b.Fatalf("owner %q %q, %v", owner, rest, err)
+				}
+			}
+		})
 	}
 }

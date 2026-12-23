@@ -2,7 +2,10 @@
 
 package config
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 const (
 	allocationRunCount = 100
@@ -23,6 +26,11 @@ func TestAllocationBudget(t *testing.T) {
 	ctx := t.Context()
 
 	small := newBenchmarkLoader(map[string]string{benchmarkJSONPath: renderBenchmarkDocument("json", smallKeyCount)})
+	dir := t.TempDir()
+	jsonPath, yamlPath := filepath.Join(dir, "app.json"), filepath.Join(dir, "app.yaml")
+	editJSON := newEditBenchmarkLoader(jsonPath, `{"db":{"$ref":"db.json"},"local":"here"}`)
+	editYAML := newEditBenchmarkLoader(yamlPath, "db: {$ref: db.json}\nlocal: here\n")
+	editKeys := []string{"db", "port"}
 	files, chainPath := buildBenchmarkChain(8)
 	chain := newBenchmarkLoader(files)
 
@@ -53,6 +61,16 @@ func TestAllocationBudget(t *testing.T) {
 			name:   "ReadTree/refDepth8",
 			budget: 233, // nine files with nested references
 			run:    func() { allocTree, operationErr = chain.ReadTree(ctx, chainPath) },
+		},
+		{
+			name:   "ResolveEdit/json",
+			budget: 34,
+			run:    func() { _, _, operationErr = editJSON.ResolveEdit(ctx, jsonPath, editKeys) },
+		},
+		{
+			name:   "ResolveEdit/yaml",
+			budget: 105,
+			run:    func() { _, _, operationErr = editYAML.ResolveEdit(ctx, yamlPath, editKeys) },
 		},
 		{
 			name:   "Settings/flat",

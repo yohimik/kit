@@ -79,7 +79,11 @@ type refFrame struct {
 }
 
 func (r *refResolver) readDocument(ctx context.Context, path string) (any, error) {
-	doc, _, err := r.loader.decodeFile(ctx, r.log, path)
+	source, err := r.loader.readSource(ctx, r.log, path)
+	if err != nil {
+		return nil, &FileError{Path: path, Err: err}
+	}
+	doc, err := source.decode(ctx)
 	if err != nil {
 		return nil, &FileError{Path: path, Err: err}
 	}
@@ -401,16 +405,22 @@ func readDocumentObject(doc any, path string) (map[string]any, error) {
 	}
 }
 
-func (l *Loader) decodeFile(ctx context.Context, log Loggerx, path string) (any, []byte, error) {
+type fileSource struct {
+	content []byte
+	format  string
+	parse   Unmarshal
+}
+
+func (l *Loader) readSource(ctx context.Context, log Loggerx, path string) (fileSource, error) {
 	if err := contextError(ctx); err != nil {
-		return nil, nil, err
+		return fileSource{}, err
 	}
 	content, err := l.opts.ReadFile(path)
 	if ctxErr := contextError(ctx); ctxErr != nil {
-		return nil, nil, ctxErr
+		return fileSource{}, ctxErr
 	}
 	if err != nil {
-		return nil, nil, err
+		return fileSource{}, err
 	}
 	ext := strings.ToLower(filepath.Ext(path))
 	formats := l.opts.Formats
@@ -422,16 +432,20 @@ func (l *Loader) decodeFile(ctx context.Context, log Loggerx, path string) (any,
 		parse, ok = formats[fallbackExtension]
 	}
 	if !ok || parse == nil {
-		return nil, nil, ErrUnsupportedFormat
+		return fileSource{}, ErrUnsupportedFormat
 	}
 	if log.Enabled(LevelTrace) {
 		log.Log(LevelTrace, EventFileRead, Str(pathFieldKey, path), Num(bytesFieldKey, len(content)), Str(formatFieldKey, ext))
 	}
-	doc, err := parse(content)
+	return fileSource{content: content, format: ext, parse: parse}, nil
+}
+
+func (s fileSource) decode(ctx context.Context) (any, error) {
+	doc, err := s.parse(s.content)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	return doc, content, contextError(ctx)
+	return doc, contextError(ctx)
 }
 
 // Some callers use nil to request the default logger.

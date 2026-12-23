@@ -242,6 +242,9 @@ selected path. Repeated case names in a JSON environment selector return `ErrFol
 Case names such as `live` and `LIVE` remain distinct. `ResolveEdit` refuses to follow a reference
 from a multi-document YAML stream.
 
+If `Options.Formats` replaces a parser, `ResolveEdit` uses that parser to locate references.
+The parser must reject ambiguous keys in its own syntax. `ApplyEdits` still writes only JSON and YAML.
+
 For YAML, use the key names returned by `ReadTree`. For example, an edit to `"42"` updates a key
 written as `0x2a` and keeps its spelling. Trying to insert a literal `"0x2a"` beside that key returns
 `ErrFoldCollision`. New top-level keys such as `"null"` stay strings. If an alias supplies a mapping key,
@@ -319,7 +322,9 @@ dispat exec bench --for space:pkg --in pkg:config
 dispat exec compare --for space:pkg --in pkg:config
 ```
 
-The fixtures use in-memory files except for directory discovery and file edits.
+The fixtures use in-memory files except for directory discovery and writes.
+`BenchmarkResolveEdit` measures reference lookup in JSON and YAML, both in a small document
+and beside an unrelated list of 2,001 numbers. `BenchmarkApplyEdits` includes the backup and file replacement.
 The [comparison suite](benchmarks) measures JSON loading and decoding against Viper and Koanf.
 
 ## Compared to viper and koanf

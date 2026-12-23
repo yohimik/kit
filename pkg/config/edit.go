@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	toml "github.com/pelletier/go-toml/v2"
 	yaml "gopkg.in/yaml.v3"
@@ -40,7 +41,10 @@ const (
 	jsonObjectPrefix          = "{"
 	jsonEntrySeparator        = ",\n"
 	jsonObjectOpen            = '{'
+	jsonQuote                 = `"`
 	jsonStringOpen            = '"'
+	jsonEscapeByte            = '\\'
+	maxLiteralPathDepth       = 4
 	rootDepth                 = 0
 	invalidJSONErrorMessage   = "cannot edit a key in an invalid JSON document"
 	multipleYAMLErrorMessage  = "cannot edit a key in a multi-document YAML stream"
@@ -207,10 +211,16 @@ type editLocation struct {
 func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (string, []string, error) {
 	l := r.loader
 	path, keyPath := location.path, location.keyPath
-	doc, content, err := l.decodeFile(ctx, r.log, path)
+	source, err := l.readSource(ctx, r.log, path)
 	if err != nil {
 		return emptyPath, nil, &FileError{Path: path, Err: err}
 	}
+	edit := editSource{fileSource: source, loader: l}
+	doc, err := edit.decode(ctx)
+	if err != nil {
+		return emptyPath, nil, &FileError{Path: path, Err: err}
+	}
+	root := doc
 	for depth := rootDepth; ; depth++ {
 		rest := keyPath[depth:]
 		node, err := l.editObject(doc, rest)
@@ -239,7 +249,7 @@ func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (s
 			if len(targets) > singleTargetCount {
 				return emptyPath, nil, l.editConflict(location, depth, ErrMultiRefEdit)
 			}
-			if err := l.checkReferenceOwner(path, content, keyPath[:depth]); err != nil {
+			if err := edit.checkReferenceOwner(root, keyPath[:depth]); err != nil {
 				return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
 			}
 			target := resolveReferencePath(targets[firstIndex], path)
@@ -255,24 +265,76 @@ func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (s
 	}
 }
 
+type editSource struct {
+	fileSource
+	loader  *Loader
+	yamlDoc *yaml.Node
+}
+
+// Keep the original YAML nodes for ownership checks. A caller-supplied
+// parser owns its syntax, even when it replaces a built-in extension.
+func (s *editSource) decode(ctx context.Context) (any, error) {
+	if s.loader.opts.Formats != nil || (s.format != yamlExtension && s.format != shortYAMLExtension) {
+		return s.fileSource.decode(ctx)
+	}
+	doc, err := decodeEditYAML(s.content)
+	if err != nil {
+		return nil, err
+	}
+	s.yamlDoc = doc
+	var value any
+	if err := doc.Decode(&value); err != nil {
+		return nil, err
+	}
+	return value, contextError(ctx)
+}
+
 // Decoding into maps can collapse duplicate keys. Check the original bytes
 // before crossing a file boundary, since the writer only sees the destination.
-func (l *Loader) checkReferenceOwner(path string, content []byte, parents []string) error {
-	keys := append(slices.Clip(parents), l.opts.RefKey)
-	switch strings.ToLower(filepath.Ext(path)) {
+func (s *editSource) checkReferenceOwner(root any, parents []string) error {
+	refKey := s.loader.opts.RefKey
+	switch s.format {
 	case jsonExtension:
-		span, err := findJSONSpan(content, keys)
-		if err != nil {
-			return err
-		}
-		if span.start == missingByteOffset || content[span.start] == jsonStringOpen {
+		if s.loader.opts.Formats == nil && s.isUniqueJSONReference(root, parents) {
 			return nil
 		}
-		return checkJSONSelector(json.NewDecoder(bytes.NewReader(content[span.start:span.end])))
+		span, err := findJSONSpan(s.content, append(slices.Clip(parents), refKey))
+		if err != nil {
+			if s.loader.opts.Formats != nil && !errors.Is(err, ErrFoldCollision) {
+				return nil
+			}
+			return err
+		}
+		if span.start == missingByteOffset || s.content[span.start] == jsonStringOpen {
+			return nil
+		}
+		return checkJSONSelector(json.NewDecoder(bytes.NewReader(s.content[span.start:span.end])))
 	case yamlExtension, shortYAMLExtension:
-		return checkYAMLReference(content, keys)
+		return s.checkYAMLReference(append(slices.Clip(parents), refKey))
 	}
 	return nil
+}
+
+// With no escapes and valid UTF-8, an exact decoded key must occur
+// literally. A single occurrence rules out duplicates. Bound the number
+// of scans and use the token decoder for all other cases.
+func (s *editSource) isUniqueJSONReference(root any, parents []string) bool {
+	if len(parents) > maxLiteralPathDepth || bytes.IndexByte(s.content, jsonEscapeByte) >= firstByteOffset || !utf8.Valid(s.content) {
+		return lookupMiss
+	}
+	node, _ := root.(map[string]any)
+	for _, key := range parents {
+		node, _ = node[key].(map[string]any)
+		if node == nil || bytes.Count(s.content, []byte(jsonQuote+key+jsonQuote)) != singleTargetCount {
+			return lookupMiss
+		}
+	}
+	refKey := s.loader.opts.RefKey
+	if _, ok := node[refKey].(string); !ok || bytes.Count(s.content, []byte(jsonQuote+refKey+jsonQuote)) != singleTargetCount {
+		return lookupMiss
+	}
+	_, _, err := lookupEditKey(node, refKey)
+	return err == nil
 }
 
 // Selector cases are exact environment values. Reject repeated names without
@@ -307,33 +369,52 @@ func checkJSONSelector(decoder *json.Decoder) error {
 	return err
 }
 
-func checkYAMLReference(content []byte, keys []string) error {
-	doc, err := decodeEditYAML(content)
-	if err != nil {
-		return err
-	}
-	node := doc.Content[firstIndex]
-	for _, key := range keys {
-		node, err = lookupYAMLReferenceKey(node, key)
+func (s *editSource) checkYAMLReference(keys []string) error {
+	doc := s.yamlDoc
+	if doc == nil {
+		// The caller's parser may accept non-YAML syntax. A second
+		// document after a valid first one is still ambiguous.
+		parsed, err := decodeEditYAML(s.content)
+		if parsed == nil || len(parsed.Content) == noEntries {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		if node == nil {
+		doc = parsed
+	}
+	node := doc.Content[firstIndex]
+	for _, key := range keys {
+		value, err := lookupYAMLReferenceKey(node, key, make(map[*yaml.Node]struct{}))
+		if err != nil {
+			return err
+		}
+		if value == nil {
+			if s.loader.opts.Formats != nil {
+				// A custom parser can synthesize keys absent from the source.
+				return nil
+			}
 			return fmt.Errorf(missingKeyErrorFormat, key)
 		}
+		node = value
 	}
 	return nil
 }
 
 // YAML merges supply missing keys in source order. Check the first source
 // that supplies the key, leaving later and overridden values alone.
-func lookupYAMLReferenceKey(node *yaml.Node, key string) (*yaml.Node, error) {
+func lookupYAMLReferenceKey(node *yaml.Node, key string, visited map[*yaml.Node]struct{}) (*yaml.Node, error) {
 	if node.Kind == yaml.AliasNode {
+		// A custom decoder may not have checked for cyclic YAML merges.
+		if _, seen := visited[node]; seen {
+			return nil, nil
+		}
+		visited[node] = struct{}{}
 		node = node.Alias
 	}
 	if node.Kind == yaml.SequenceNode {
 		for _, source := range node.Content {
-			value, err := lookupYAMLReferenceKey(source, key)
+			value, err := lookupYAMLReferenceKey(source, key, visited)
 			if err != nil || value != nil {
 				return value, err
 			}
@@ -349,7 +430,7 @@ func lookupYAMLReferenceKey(node *yaml.Node, key string) (*yaml.Node, error) {
 	}
 	for i := firstIndex; i+yamlValueOffset < len(node.Content); i += yamlPairSize {
 		if node.Content[i].ShortTag() == yamlMergeTag {
-			return lookupYAMLReferenceKey(node.Content[i+yamlValueOffset], key)
+			return lookupYAMLReferenceKey(node.Content[i+yamlValueOffset], key, visited)
 		}
 	}
 	return nil, nil
@@ -647,23 +728,27 @@ func decodeEditYAML(content []byte) (*yaml.Node, error) {
 	if err := decoder.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	nextErr := decoder.Decode(new(yaml.Node))
-	if nextErr == nil {
-		return nil, errors.New(multipleYAMLErrorMessage)
+	return &doc, checkYAMLEnd(decoder)
+}
+
+func checkYAMLEnd(decoder *yaml.Decoder) error {
+	err := decoder.Decode(new(yaml.Node))
+	if err == nil {
+		return errors.New(multipleYAMLErrorMessage)
 	}
-	if !errors.Is(nextErr, io.EOF) {
-		return nil, nextErr
+	if errors.Is(err, io.EOF) {
+		return nil
 	}
-	if len(doc.Content) == noEntries || doc.Content[firstIndex].Kind != yaml.MappingNode {
-		return nil, errors.New(yamlRootErrorMessage)
-	}
-	return &doc, nil
+	return err
 }
 
 func replaceValueYAML(content []byte, keyPath []string, value any) ([]byte, error) {
 	doc, err := decodeEditYAML(content)
 	if err != nil {
 		return nil, err
+	}
+	if len(doc.Content) == noEntries || doc.Content[firstIndex].Kind != yaml.MappingNode {
+		return nil, errors.New(yamlRootErrorMessage)
 	}
 	var rendered yaml.Node
 	if err := encodeYAML(func() error { return rendered.Encode(value) }); err != nil {

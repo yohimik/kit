@@ -269,6 +269,9 @@ func TestEndToEndDuplicateReferenceOwners(t *testing.T) {
 		name, body, key string
 	}{
 		{"duplicate.json", `{"db":{"$ref":"a.json"},"db":{"$ref":"b.json"}}`, "db"},
+		{"same.json", `{"db":{"$ref":"a.json","$ref":"b.json"}}`, "db"},
+		{"case.json", `{"db":{"$REF":"a.json","$ref":"b.json"}}`, "db"},
+		{"different.json", `{"db":{},"DB2":{"$ref":"a.json"},"DB2":{"$ref":"b.json"}}`, "db2"},
 		{"escaped.json", `{"db":{"$ref":"a.json","$r\u0065f":"b.json"}}`, "db"},
 		{"selector.json", `{"db":{"$ref":[{"env":"KIT_STAGE","cases":{"live":"a.json","live":"b.json"}}]}}`, "db"},
 		{"numeric.yaml", "42: {$ref: a.json}\n0x2a: {$ref: b.json}\n", "42"},
@@ -281,12 +284,15 @@ func TestEndToEndDuplicateReferenceOwners(t *testing.T) {
 			for _, name := range []string{"a.json", "b.json"} {
 				writeFile(t, fileFixture{dir: dir, name: name, body: `{"port":80}`})
 			}
-			target, keys, err := resolveEdit(t, root, []string{tc.key, "port"})
-			if err == nil || target != "" || keys != nil {
-				t.Fatalf("ambiguous owner resolved to %q %q, %v", target, keys, err)
-			}
-			if tc.name != "stream.yaml" && !errors.Is(err, ErrFoldCollision) {
-				t.Fatalf("unexpected error: %v", err)
+			for _, opts := range []Options{{}, Default()} {
+				l := NewLoader(opts)
+				target, keys, err := l.ResolveEdit(t.Context(), root, []string{tc.key, "port"})
+				if err == nil || target != "" || keys != nil {
+					t.Fatalf("ambiguous owner resolved to %q %q, %v", target, keys, err)
+				}
+				if tc.name != "stream.yaml" && !errors.Is(err, ErrFoldCollision) {
+					t.Fatalf("unexpected error: %v", err)
+				}
 			}
 		})
 	}
@@ -341,6 +347,60 @@ func TestEndToEndReferencedAliasesAndSelectors(t *testing.T) {
 		owner, rest, err := l.ResolveEdit(t.Context(), path, keys)
 		if err != nil || owner != target || !slices.Equal(rest, []string{"port"}) || !slices.Equal(keys, []string{"db", "port"}) || !slices.Equal(reads, []string{path, target}) {
 			t.Fatalf("%s resolved %q to %q %q after reading %q, %v", tc.name, keys, owner, rest, reads, err)
+		}
+	}
+}
+
+func TestEndToEndCustomEditSource(t *testing.T) {
+	for _, ext := range []string{".yaml", ".json"} {
+		dir := t.TempDir()
+		path := writeFile(t, fileFixture{dir: dir, name: "app" + ext, body: "[db.ini"})
+		target := writeFile(t, fileFixture{dir: dir, name: "db.ini", body: "port=80"})
+		l := NewLoader(Options{Formats: map[string]Unmarshal{
+			ext: func(body []byte) (any, error) {
+				return map[string]any{"db": map[string]any{"$ref": strings.TrimPrefix(string(body), "[")}}, nil
+			},
+			".ini": func([]byte) (any, error) { return map[string]any{"port": 80}, nil },
+		}})
+		tree, err := l.ReadTree(t.Context(), path)
+		if err != nil || !slices.Equal(tree.Files, []string{path, target}) {
+			t.Fatalf("read %s: %v, %v", ext, tree, err)
+		}
+		owner, rest, err := l.ResolveEdit(t.Context(), path, []string{"db", "port"})
+		if err != nil || owner != target || !slices.Equal(rest, []string{"port"}) {
+			t.Errorf("%s owner %q, %q, %v", ext, owner, rest, err)
+		}
+	}
+}
+
+func TestEndToEndReferencePathFallback(t *testing.T) {
+	dir := t.TempDir()
+	target := writeFile(t, fileFixture{dir: dir, name: "db.json", body: `{"port":80}`})
+	for _, tc := range []struct {
+		body string
+		path []string
+	}{
+		{`{"DB":{"$ref":"db.json"},"other":"db"}`, []string{"db", "port"}},
+		{`{"d\u0062":{"$ref":"db.json"}}`, []string{"db", "port"}},
+		{`{"a":{"b":{"c":{"d":{"e":{"$ref":"db.json"}}}}}}`, []string{"a", "b", "c", "d", "e", "port"}},
+		{`{"db":{"$ref":"db.json"},"nested":{"db":"local"}}`, []string{"db", "port"}},
+	} {
+		path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: tc.body})
+		owner, rest, err := resolveEdit(t, path, tc.path)
+		if err != nil || owner != target || !slices.Equal(rest, []string{"port"}) {
+			t.Fatalf("%s resolved to %q, %q, %v", tc.body, owner, rest, err)
+		}
+	}
+}
+
+func TestEndToEndYAMLEditTargets(t *testing.T) {
+	dir := t.TempDir()
+	root := writeFile(t, fileFixture{dir: dir, name: "root.yml", body: "tags: {$ref: tags.yaml}\n"})
+	for _, body := range []string{"", "# pending\n", "null\n", "one\n", "[one, two]\n"} {
+		target := writeFile(t, fileFixture{dir: dir, name: "tags.yaml", body: body})
+		owner, rest, err := resolveEdit(t, root, []string{"tags"})
+		if err != nil || owner != target || len(rest) != 0 {
+			t.Fatalf("whole document %q resolved to %q, %q, %v", body, owner, rest, err)
 		}
 	}
 }
