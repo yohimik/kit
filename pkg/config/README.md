@@ -34,7 +34,7 @@ var cfg Config
 err = config.DecodeObject(tree.Settings(l, nil), "", configFields(&cfg))
 ```
 
-`configFields` is the whole config surface of `Config`, written once:
+`configFields` lists the accepted settings for `Config`. Write the table by hand or [generate it from a struct](#generate-field-maps).
 
 ```go
 func configFields(dst *Config) config.Fields {
@@ -211,6 +211,49 @@ JSON numbers pass through `float64`. Quote integers that need more than 53 bits 
 The comma shorthand lives in `Strings` and `Ints` and nowhere else, which is what keeps a comma inside a shell command
 the character the file wrote. This avoids the mistake a reflected decoder makes when the hook that lifts a scalar into
 a list fires on a Go type and cannot see the key that produced it.
+
+### Generate field maps
+
+Put a directive in the package that declares the model. The generator ships with the config module.
+
+```go
+//go:generate go run github.com/yohimik/kit/pkg/config/cmd/configgen -type Config
+
+type Config struct {
+    Name     string `config:"displayName"`
+    Env      map[string]string
+    Limits   map[string]int
+    Servers  map[string]Server
+    Internal chan int `config:"-"`
+}
+
+type Server struct {
+    Host string
+    Port int
+}
+```
+
+Run `go generate .` in that directory. Commit `config_fields.gen.go` with the model and regenerate it after changing the fields.
+Use the generated function with the same decoder as a handwritten table.
+
+```go
+var dst Config
+if err := config.DecodeObject(values, "", ConfigFields(&dst)); err != nil {
+    return err
+}
+```
+
+- `-type Config` creates `ConfigFields` and private tables for reachable structs in the same package.
+  The generator reads the active non-test Go files. Use named fields and non-generic struct declarations.
+- Exported fields use their Go name unless the tag supplies a name. The generator reads the part before the first comma.
+  Use `config:"-"` to skip a field or `-tag json` to read JSON tags instead. Two names with the same `Fold` fail generation.
+- The supported types are `string`, `int`, `bool`, `*bool`, `[]string`, `[]int`, local structs, pointers to those structs and
+  slices of those structs. String-keyed maps can hold any of these types or further string-keyed maps.
+  `map[string]any` and `map[string]interface{}` use `RawMap`. The decoder preserves the spelling of map entries.
+- For a custom setter, skip the field and add its setter to the returned table before decoding.
+  Unsupported types fail generation with the field name. No reflection or generator dependency is needed at runtime.
+- `-output fields.go` selects a file in the same directory. The generator only replaces its own output for the selected type.
+  See the [consumer example](cmd/configgen/testdata) for recursive maps, references and overrides.
 
 ## Combine files, environment and flags
 
@@ -431,8 +474,6 @@ of this one.
 
 ## Not here today
 
-- No struct-tag table generator. A `go:generate` tool that writes a `Fields` table from tags would remove the one piece
-  of duplication the design has; the tables are hand-written for now.
 - No remote providers such as etcd, Consul, or S3. `Options.ReadFile` is the seam a caller reaches through, and a
   provider belongs in a module of its own rather than in this one's dependency list.
 - No dotenv, INI or HCL. `Options.Formats` takes a parser for any extension, so these are a caller's to register.
