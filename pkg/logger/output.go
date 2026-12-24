@@ -67,6 +67,9 @@ type Settings struct {
 	// Empty writes RFC 3339 seconds in JSON, RFC 3339 milliseconds in text
 	// and the time of day in pretty output.
 	TimeFormat string
+	// AreFieldsFirst moves the fields of a JSON event before time and
+	// message, the order zerolog writes. The default puts them last.
+	AreFieldsFirst bool
 	// IsColorOmitted writes pretty events without ANSI colors, as a nonempty NO_COLOR does.
 	IsColorOmitted bool
 	// IsStackOmitted suppresses automatic stack traces for error and fatal events.

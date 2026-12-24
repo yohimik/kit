@@ -29,14 +29,20 @@ Levels in increasing order of severity are `trace`, `debug`, `info`, `warn`, `er
 Use `Log(level, message, fields...)` when the level varies. `LevelDisabled` turns logging off.
 Disabled events skip the clock, transform, formatter and writer.
 
-Go evaluates field arguments before the call, even for a disabled level. Kit has no lazy field.
-Guard a field that is expensive to build with `IsEnabled`.
+Go evaluates field arguments before the call, even for a disabled level.
+Guard a field that is expensive to build with `IsEnabled`, or pass a function with `Lazy`.
 
 ```go
 if log.IsEnabled(logger.LevelDebug) {
     log.Debug("plan ready", logger.Str("plan", plan.Describe()))
 }
+log.Debug("plan ready", logger.Lazy("plan", func() any { return plan.Describe() }))
 ```
+
+- A disabled level never calls the function. An enabled event calls it once, before the backend, transform and formatter.
+- `With` calls the function at once and keeps the result for every event of the child.
+- The guard costs nothing for a disabled level. `Lazy` allocates its closure when the closure captures variables.
+  `BenchmarkDisabledField` compares an eager field, the guard and `Lazy`.
 
 ## Log failures
 
@@ -68,6 +74,7 @@ func checkSettings(log *logger.Logger, path string) error {
 - Only error and fatal events with a non-nil error in the final `error` field get an automatic trace.
   An explicit `stack` field takes precedence. Transforms can remove or replace the trace before formatting.
   Set `Settings.IsStackOmitted` to true to skip automatic traces when source locations are sensitive or errors are frequent.
+- A toolchain that reports no frames, such as TinyGo, gets no `stack` field.
 
 **`log.Fatal("cannot start", logger.Err(err))` flushes the logger and exits with status 1.**
 It exits even when logging is disabled. Go skips deferred cleanup. Reserve this shortcut for application entry points.
@@ -133,6 +140,8 @@ logger.GetLogger(ctx).Warn("retrying", logger.Int("attempt", 2))
 
 - All three reserve `time`, `level` and `message`. Text also reserves `msg`. For repeated keys the last value wins.
   Each event carries `time`, including the zero time of an unset mock clock.
+- JSON writes `level`, `time`, `message` and then the fields. Set `Settings.AreFieldsFirst` to write `level`,
+  the fields, `time` and `message`, the order zerolog itself uses. Text and pretty output keep their own order.
 - Pretty output colors the time, level and field names and lists fields in alphabetical order.
   Set `Settings.IsColorOmitted` or a nonempty `NO_COLOR` variable for plain lines. The logger reads `NO_COLOR` once in `New`
   and never checks whether the output is a terminal.
@@ -152,6 +161,9 @@ Use `Str`, `Int`, `Int64`, `Uint64`, `Float64`, `Bool`, `Time`, `Duration` and `
 - `Strs` writes a list of strings. `Bytes` writes bytes as text. `Hex` writes them in lower-case hexadecimal.
   These three retain the slice and allocate one slice header for each field. Other typed fields allocate nothing.
 - `NamedErr` writes an error under another key, for an event with several errors. Only `Err` adds a `stack` field.
+- `Err(nil)` and `NamedErr(key, nil)` add nothing to the event, including for a typed nil pointer. They leave an
+  inherited field of the same key in place. Use `Any("error", nil)` to write `null`.
+  Both return the zero `Field`. A formatter or backend of your own should skip a field whose `IsOmitted()` is true.
 - A backend of your own receives a `Hex` value as `logger.HexBytes` and can call its `String` method.
 Keep credentials, raw flag values and private error details out of events.
 

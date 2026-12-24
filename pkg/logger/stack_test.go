@@ -113,7 +113,7 @@ func TestEndToEndStackOverrides(t *testing.T) {
 	log.Warn("recoverable", cause)
 	log.Error("no cause")
 	log.Error("nil", logger.Err(missing))
-	log.With(cause).Error("removed", logger.Err(nil))
+	log.With(cause).Error("removed", logger.Any("error", nil))
 	log.With(cause).Error("masked", logger.Str("error", "redacted"))
 	quiet := newLogger(t, logger.Options{
 		OverrideSettings: logger.Settings{IsStackOmitted: true},
@@ -129,6 +129,11 @@ func TestEndToEndStackOverrides(t *testing.T) {
 		if _, ok := event["stack"]; ok {
 			t.Fatalf("unwanted stack %v", event)
 		}
+	}
+	out.Reset()
+	log.With(cause).Error("kept", logger.Err(nil))
+	if kept := readEvents(t, &out)[0]; kept["error"] != "failed" || kept["stack"] == nil {
+		t.Fatalf("a nil error replaced the inherited one: %v", kept)
 	}
 }
 

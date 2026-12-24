@@ -21,6 +21,8 @@ const (
 	originSkipFrames = 2
 	logSkipFrames    = 4
 	frameSeparator   = "\n"
+	emptyStack       = ""
+	unknownFrameName = ""
 	fileSeparator    = " "
 	lineSeparator    = ":"
 )
@@ -46,9 +48,11 @@ func WithStack(err error) error {
 	return &tracedError{error: err, pcs: pcs[:n]}
 }
 
-func isNilError(err error) bool {
+func isNilError(err error) bool { return err == nil || isNilPointer(err) }
+
+func isNilPointer(err error) bool {
 	value := reflect.ValueOf(err)
-	return err == nil || value.Kind() == reflect.Pointer && value.IsNil()
+	return value.Kind() == reflect.Pointer && value.IsNil()
 }
 
 // Check each cause before calling Unwrap on a typed nil. Bound the total
@@ -102,7 +106,11 @@ func appendErrorStack(fields []Field) []Field {
 		n := runtime.Callers(logSkipFrames, pcs[:])
 		stack = pcs[:n]
 	}
-	return append(slices.Clip(fields), Str(stackKey, formatStack(stack)))
+	trace := formatStack(stack)
+	if trace == emptyStack {
+		return fields
+	}
+	return append(slices.Clip(fields), Str(stackKey, trace))
 }
 
 func formatStack(pcs []uintptr) string {
@@ -112,6 +120,13 @@ func formatStack(pcs []uintptr) string {
 	var digits [maxLineNumberDigits]byte
 	for {
 		frame, more := frames.Next()
+		// TinyGo and stripped binaries report frames without a function or file.
+		if frame.Function == unknownFrameName && frame.File == unknownFrameName {
+			if !more {
+				return strings.TrimSuffix(stack.String(), frameSeparator)
+			}
+			continue
+		}
 		stack.WriteString(frame.Function)
 		stack.WriteString(fileSeparator)
 		stack.WriteString(path.Base(frame.File))

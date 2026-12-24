@@ -122,7 +122,7 @@ func (l *Logger) With(fields ...Field) *Logger {
 		return l
 	}
 	child := *l
-	child.fields = slices.Concat(l.fields, fields)
+	child.fields = slices.Concat(l.fields, buildLazyFields(fields))
 	return &child
 }
 
@@ -141,6 +141,7 @@ func (l *Logger) log(level Level, message string, fields []Field) {
 	case len(l.fields) != noFields:
 		fields = slices.Concat(l.fields, fields)
 	}
+	fields = buildLazyFields(fields)
 	if level >= LevelError && !l.opts.OverrideSettings.IsStackOmitted {
 		fields = appendErrorStack(fields)
 	}

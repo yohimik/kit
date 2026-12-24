@@ -108,7 +108,7 @@ func TestEndToEndListAndByteFields(t *testing.T) {
 	log.Error("failed", fields...)
 	want := map[string]any{
 		"level": "error", "message": "failed", "tags": []any{"a b", "c"}, "none": []any{},
-		"body": "ok \"go\"", "digest": "deadbeef", "empty": "", "cause": "refused", "missing": nil,
+		"body": "ok \"go\"", "digest": "deadbeef", "empty": "", "cause": "refused",
 	}
 	got := readEvents(t, &output)[0]
 	delete(got, "time")
@@ -485,8 +485,114 @@ func TestEndToEndTypedNilError(t *testing.T) {
 	var err *os.PathError
 	log.Error("typed nil", logger.Err(err))
 	events := readEvents(t, &out)
-	if len(events) != 1 || events[0]["error"] != nil {
+	if _, isWritten := events[0]["error"]; len(events) != 1 || isWritten {
 		t.Fatalf("unexpected error: %v", events)
+	}
+}
+
+type recordingBackend struct{ fields []logger.Field }
+
+func (*recordingBackend) IsEnabled(level logger.Level) bool { return level >= logger.LevelInfo }
+
+func (b *recordingBackend) Log(_ logger.Level, _ string, fields ...logger.Field) { b.fields = fields }
+
+func TestEndToEndNilErrorsOmitted(t *testing.T) {
+	var typed *os.PathError
+	fields := []logger.Field{
+		logger.Err(nil), logger.NamedErr("cause", nil), logger.Err(typed), logger.Any("value", nil), logger.Str("", ""),
+	}
+	for _, format := range []logger.Format{logger.FormatJSON, logger.FormatText, logger.FormatPretty} {
+		var out bytes.Buffer
+		log := newLogger(t, logger.Options{
+			OverrideSettings: logger.Settings{Format: format, IsColorOmitted: true},
+			Dependencies:     logger.Dependencies{Output: &out},
+		})
+		log.With(logger.Err(nil)).Error("failed", fields...)
+		if strings.Contains(out.String(), `"error":`) || strings.Contains(out.String(), "error=") || strings.Contains(out.String(), "cause") ||
+			strings.Contains(out.String(), "stack") || !strings.Contains(out.String(), "value") {
+			t.Fatalf("%s wrote %q", format, out.String())
+		}
+	}
+	var out bytes.Buffer
+	newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &out}}).Info("kept", fields...)
+	if got := readEvents(t, &out)[0]; len(got) != 5 || got["value"] != nil || got[""] != "" {
+		t.Fatalf("explicit null and empty fields changed: %v", got)
+	}
+	if !logger.Err(nil).IsOmitted() || logger.Any("", nil) != (logger.Field{}) || logger.Str("", "").IsOmitted() ||
+		logger.Err(errors.New("failed")).IsOmitted() {
+		t.Fatal("only the zero field is omitted")
+	}
+}
+
+func TestEndToEndLazyFields(t *testing.T) {
+	var builds int
+	build := func() any { builds++; return "large" }
+	var out bytes.Buffer
+	log := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &out}})
+	fields := []logger.Field{logger.Int("before", 1), logger.Lazy("dump", build), logger.Lazy("empty", nil)}
+	log.Debug("skipped", fields...)
+	if builds != 0 {
+		t.Fatal("a disabled level built a lazy field")
+	}
+	log.Info("written", fields...)
+	got := readEvents(t, &out)[0]
+	if _, isLazy := fields[1].Value.(logger.LazyValue); builds != 1 || got["dump"] != "large" || got["before"] != float64(1) || !isLazy {
+		t.Fatalf("builds %d, event %v", builds, got)
+	}
+	if value, isWritten := got["empty"]; !isWritten || value != nil {
+		t.Fatalf("a lazy field without a function wrote %v", got)
+	}
+
+	child := log.With(logger.Lazy("snapshot", build))
+	if builds != 2 {
+		t.Fatalf("a child built its lazy field %d times", builds-1)
+	}
+	child.Info("one")
+	child.Info("two")
+	if builds != 2 || strings.Count(out.String(), `"snapshot":"large"`) != 2 {
+		t.Fatalf("builds %d, output %q", builds, out.String())
+	}
+
+	backend := new(recordingBackend)
+	wrapped := logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: backend}})
+	wrapped.Info("built", logger.Lazy("dump", build))
+	wrapped.Debug("skipped", logger.Lazy("dump", build))
+	if builds != 3 || len(backend.fields) != 1 || backend.fields[0].Value != "large" {
+		t.Fatalf("builds %d, backend received %v", builds, backend.fields)
+	}
+}
+
+func TestEndToEndFieldsFirst(t *testing.T) {
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+	for _, test := range []struct {
+		settings logger.Settings
+		want     string
+	}{
+		{logger.Settings{}, `{"level":"info","time":"2026-01-02T03:04:05Z","message":"done","worker":"api","tries":2}`},
+		{logger.Settings{AreFieldsFirst: true}, `{"level":"info","worker":"api","tries":2,"time":"2026-01-02T03:04:05Z","message":"done"}`},
+		{
+			logger.Settings{AreFieldsFirst: true, TimeFormat: time.RFC3339Nano},
+			`{"level":"info","worker":"api","tries":2,"time":"2026-01-02T03:04:05.000000006Z","message":"done"}`,
+		},
+	} {
+		var out bytes.Buffer
+		log := newLogger(t, logger.Options{
+			OverrideSettings: test.settings,
+			Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+		})
+		log.With(logger.Str("worker", "api")).Info("done", logger.Int("tries", 2), logger.Str("message", "fake"))
+		if got := strings.TrimSpace(out.String()); got != test.want {
+			t.Fatalf("event %s, want %s", got, test.want)
+		}
+	}
+	var text bytes.Buffer
+	plain := newLogger(t, logger.Options{
+		OverrideSettings: logger.Settings{Format: logger.FormatText, AreFieldsFirst: true},
+		Dependencies:     logger.Dependencies{Output: &text, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+	})
+	plain.Info("done", logger.Int("tries", 2))
+	if !strings.HasSuffix(text.String(), "level=info message=done tries=2\n") {
+		t.Fatalf("text order changed: %q", text.String())
 	}
 }
 

@@ -21,7 +21,12 @@ func (w jsonWriter) Write(line []byte) (int, error) {
 }
 
 func newJSONEncoder(out *recorder) func(Record) {
-	return newEventEncoder(zerolog.New(jsonWriter{out: out}), out.opts.OverrideSettings.TimeFormat)
+	settings := out.opts.OverrideSettings
+	log := zerolog.New(jsonWriter{out: out})
+	if settings.AreFieldsFirst {
+		return newFieldsFirstEncoder(log, settings.TimeFormat)
+	}
+	return newEventEncoder(log, settings.TimeFormat)
 }
 
 func newEventEncoder(log zerolog.Logger, layout string) func(Record) {
@@ -30,6 +35,14 @@ func newEventEncoder(log zerolog.Logger, layout string) func(Record) {
 		event.Str(messageKey, record.Message)
 		record.visitFields(func(field Field) { appendValue(event, field) })
 		event.Send()
+	}
+}
+
+func newFieldsFirstEncoder(log zerolog.Logger, layout string) func(Record) {
+	return func(record Record) {
+		event := log.Log().Str(levelKey, record.Level.String())
+		record.visitFields(func(field Field) { appendValue(event, field) })
+		appendTime(event, record.Time, layout).Str(messageKey, record.Message).Send()
 	}
 }
 

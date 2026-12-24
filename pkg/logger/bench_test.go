@@ -2,6 +2,7 @@ package logger_test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 
@@ -55,6 +56,32 @@ func BenchmarkDisabled(b *testing.B) {
 	for b.Loop() {
 		log.Debug("disabled")
 	}
+}
+
+func BenchmarkDisabledField(b *testing.B) {
+	log := newLogger(b, logger.Options{Dependencies: logger.Dependencies{Output: io.Discard}})
+	values := []int{1, 2, 3, 4, 5, 6, 7, 8}
+	describe := func() any { return fmt.Sprint(values) }
+	b.Run("Eager", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			log.Debug("state", logger.Any("values", describe()))
+		}
+	})
+	b.Run("Guarded", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if log.IsEnabled(logger.LevelDebug) {
+				log.Debug("state", logger.Any("values", describe()))
+			}
+		}
+	})
+	b.Run("Lazy", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			log.Debug("state", logger.Lazy("values", describe))
+		}
+	})
 }
 
 func BenchmarkBatch(b *testing.B) {

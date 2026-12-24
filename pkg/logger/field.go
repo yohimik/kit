@@ -2,6 +2,7 @@ package logger
 
 import (
 	"encoding/hex"
+	"slices"
 	"time"
 )
 
@@ -14,6 +15,7 @@ const (
 	nextIndex       = 1
 	keyFound        = true
 	keyMissing      = false
+	omittedKey      = ""
 )
 
 // Field is a named value. Keep referenced values immutable while logging.
@@ -46,12 +48,31 @@ func Time(key string, value time.Time) Field { return Field{Key: key, Value: val
 // Duration creates an elapsed time field.
 func Duration(key string, value time.Duration) Field { return Field{Key: key, Value: value} }
 
-// Err creates an error field with the key "error".
-func Err(err error) Field { return Field{Key: errorKey, Value: err} }
+// Err creates an error field with the key "error". A nil error creates a
+// field that is left out of the event.
+func Err(err error) Field { return NamedErr(errorKey, err) }
 
 // NamedErr creates an error field under key, for an event carrying several
-// errors. Only Err attaches an automatic stack trace.
-func NamedErr(key string, err error) Field { return Field{Key: key, Value: err} }
+// errors. Only Err attaches an automatic stack trace. A nil error creates a
+// field that is left out of the event.
+func NamedErr(key string, err error) Field {
+	if isNilError(err) {
+		return Field{}
+	}
+	return Field{Key: key, Value: err}
+}
+
+// IsOmitted reports whether the field is the zero Field, which the built-in
+// formats skip. A formatter or backend of your own should skip it too.
+func (f Field) IsOmitted() bool { return f.Key == omittedKey && f.Value == nil }
+
+// Lazy creates a field whose value is built only when the event is written.
+// A disabled level never calls build. With calls it at once.
+func Lazy(key string, build func() any) Field { return Field{Key: key, Value: LazyValue(build)} }
+
+// LazyValue is the pending value of a Lazy field. A Logger replaces it with
+// the built value before the backend sees the event.
+type LazyValue func() any
 
 // Strs creates a field listing text values. The list is retained, not copied.
 func Strs(key string, values []string) Field { return Field{Key: key, Value: values} }
@@ -87,6 +108,9 @@ func (r Record) visitFields(visit func(Field)) {
 		case timeKey, levelKey, messageKey:
 			continue
 		}
+		if field.IsOmitted() {
+			continue
+		}
 		if last != nil && last[field.Key] != i {
 			continue
 		}
@@ -104,4 +128,29 @@ func isKeyPresent(fields []Field, key string) bool {
 		}
 	}
 	return keyMissing
+}
+
+// The caller owns the fields, so build lazy values in a copy.
+func buildLazyFields(fields []Field) []Field {
+	for i, field := range fields {
+		if _, isLazy := field.Value.(LazyValue); isLazy {
+			built := slices.Clone(fields)
+			for pending := i; pending < len(built); pending++ {
+				built[pending].Value = buildLazyValue(built[pending].Value)
+			}
+			return built
+		}
+	}
+	return fields
+}
+
+func buildLazyValue(value any) any {
+	build, isLazy := value.(LazyValue)
+	if !isLazy {
+		return value
+	}
+	if build == nil {
+		return nil
+	}
+	return build()
 }
