@@ -171,6 +171,34 @@ func TestEndToEndChildren(t *testing.T) {
 	}
 }
 
+func TestEndToEndChildrenWithoutBackend(t *testing.T) {
+	var out bytes.Buffer
+	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out}})
+	var missing *logger.Logger
+	nop := logger.Nop()
+	for _, tc := range []struct {
+		parent, child *logger.Logger
+	}{
+		{missing, missing.With(logger.Str("name", "child"))},
+		{nop, nop.With(logger.Str("name", "child"))},
+		{log, log.With()},
+	} {
+		if tc.child != tc.parent {
+			t.Fatalf("With returned %p for %p", tc.child, tc.parent)
+		}
+	}
+	for _, record := range []func(string, ...logger.Field){missing.Trace, missing.Debug, missing.Info, missing.Warn, missing.Error, nop.Info, nop.Error} {
+		record("silent", logger.Str("name", "value"))
+	}
+	if missing.IsEnabled(logger.LevelError) || missing.Flush() != nil || nop.Flush() != nil || out.Len() != 0 {
+		t.Fatalf("logger without a backend wrote %q", out.String())
+	}
+	log.With().Info("root")
+	if events := readEvents(t, &out); len(events) != 1 || events[0]["message"] != "root" {
+		t.Fatalf("child without fields lost its backend: %v", events)
+	}
+}
+
 type redactor struct{}
 
 func (redactor) Transform(r logger.Record) logger.Record {
