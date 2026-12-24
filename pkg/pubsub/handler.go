@@ -48,11 +48,6 @@ func isNilHandler(handler Handlerx) bool {
 	return handlerPresent
 }
 
-// Comparing code pointers alone would conflate closures and bound methods.
-func isSameFunction(first, second HandlerFunc) bool {
-	return reflect.ValueOf(first) == reflect.ValueOf(second)
-}
-
 // Resolve method values once at registration. Direct functions keep the
 // same call and storage costs as a plain slice of functions.
 func bindHandler(handler Handlerx) HandlerFunc {

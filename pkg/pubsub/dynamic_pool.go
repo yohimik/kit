@@ -2,11 +2,8 @@ package pubsub
 
 import (
 	"context"
-	"hash/maphash"
 	"sync"
 )
-
-var poolSeed = maphash.MakeSeed()
 
 // DynamicPool keeps a separate snapshot per event. Changes take effect on the
 // next trigger. Its zero value is ready for concurrent use. Do not copy it after first use.
@@ -27,7 +24,7 @@ func (p *DynamicPool) Subscribe(event any, handler Handlerx) bool {
 	case int:
 		p.integers.add(hashInteger(key), key, handler)
 	case string:
-		p.strings.add(maphash.String(poolSeed, key), key, handler)
+		p.strings.add(hashString(key), key, handler)
 	default:
 		if !isValidEvent(event) {
 			return registrationRejected
@@ -47,7 +44,7 @@ func (p *DynamicPool) Unsubscribe(event any, handler Handlerx) bool {
 	case int:
 		return p.integers.remove(hashInteger(key), key, handler)
 	case string:
-		return p.strings.remove(maphash.String(poolSeed, key), key, handler)
+		return p.strings.remove(hashString(key), key, handler)
 	default:
 		if !isValidEvent(event) {
 			return subscriptionInactive
@@ -63,7 +60,7 @@ func (p *DynamicPool) Trigger(ctx context.Context, event any) (context.Context, 
 	case int:
 		return p.integers.lookup(hashInteger(key), key).trigger(ctx)
 	case string:
-		return p.strings.lookup(maphash.String(poolSeed, key), key).trigger(ctx)
+		return p.strings.lookup(hashString(key), key).trigger(ctx)
 	default:
 		if !isValidEvent(event) {
 			return ctx, ErrInvalidEvent

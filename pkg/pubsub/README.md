@@ -117,6 +117,12 @@ Later triggers see the changes, including triggers started inside the handler. R
 In tests, call `Trigger` with `t.Context()` and check its results directly.
 See the [examples](example_test.go), [event tests](integration_test.go) and [pool tests](pool_test.go).
 
+## TinyGo
+
+The package builds with TinyGo. There a dynamic pool hashes text keys with seeded FNV-1a in place of `hash/maphash`,
+which TinyGo cannot compile, and compares saved functions by their closure and code pointers.
+The [smoke program](internal/tinygo/main.go) runs under TinyGo in CI.
+
 ## Performance
 
 The event binds the handler's method once during registration. Pool writers track object identity for removal.
