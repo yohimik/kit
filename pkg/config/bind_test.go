@@ -8,9 +8,8 @@ import (
 
 func appBinding(environ ...string) EnvBinding {
 	return EnvBinding{
-		Prefix:  "APP_",
-		Keys:    []string{"logLevel", "areas.libs.path", "name"},
-		Environ: environ,
+		OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"logLevel", "areas.libs.path", "name"}},
+		Dependencies:     EnvBindingDependencies{Environ: environ},
 	}
 }
 
@@ -119,7 +118,7 @@ func TestEnvBindingEmptyIsAValue(t *testing.T) {
 
 func TestEnvBindingStrictRefusesATypo(t *testing.T) {
 	b := appBinding("APP_LOGLEVL=warn", "APP_ZZZ=x", "PATH=/usr/bin")
-	b.Strict = true
+	b.OverrideSettings.IsStrict = true
 
 	_, err := b.Overrides(t.Context())
 	if err == nil {
@@ -131,7 +130,7 @@ func TestEnvBindingStrictRefusesATypo(t *testing.T) {
 		t.Errorf("err = %q, want %q", err, want)
 	}
 
-	// Without Strict the same environment is a warning and the load goes on.
+	// Without IsStrict the same environment is a warning and the load goes on.
 	rec := newRecorder(LevelTrace)
 	ov, err := appBinding("APP_LOGLEVL=warn", "APP_NAME=n").Overrides(WithLogger(t.Context(), rec))
 	if err != nil {
@@ -150,7 +149,7 @@ func TestEnvBindingStrictRefusesATypo(t *testing.T) {
 
 func TestEnvBindingStrictReportsTheSameTypoEveryTime(t *testing.T) {
 	b := appBinding("APP_ZZZ=1", "APP_AAA=2", "APP_MMM=3")
-	b.Strict = true
+	b.OverrideSettings.IsStrict = true
 	for i := 0; i < 20; i++ {
 		err := mustErr(t, b)
 		if !strings.Contains(err.Error(), "APP_AAA") {
@@ -169,7 +168,10 @@ func mustErr(t *testing.T, b EnvBinding) error {
 }
 
 func TestEnvBindingRefusesTwoKeysForOneVariable(t *testing.T) {
-	b := EnvBinding{Prefix: "APP_", Keys: []string{"log.level", "log-level"}, Environ: []string{}}
+	b := EnvBinding{
+		OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"log.level", "log-level"}},
+		Dependencies:     EnvBindingDependencies{Environ: []string{}},
+	}
 	err := mustErr(t, b)
 	want := `env binding: keys "log.level" and "log-level" both bind APP_LOG_LEVEL`
 	if err.Error() != want {
@@ -179,10 +181,11 @@ func TestEnvBindingRefusesTwoKeysForOneVariable(t *testing.T) {
 
 func TestEnvBindingTakesTheCallersDerivation(t *testing.T) {
 	b := EnvBinding{
-		Prefix:  "APP_",
-		Keys:    []string{"logLevel"},
-		Bind:    func(prefix, key string) string { return prefix + "LOG_LEVEL" },
-		Environ: []string{"APP_LOG_LEVEL=warn"},
+		OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"logLevel"}},
+		Dependencies: EnvBindingDependencies{
+			Bind:    func(prefix, key string) string { return prefix + "LOG_LEVEL" },
+			Environ: []string{"APP_LOG_LEVEL=warn"},
+		},
 	}
 	ov, err := b.Overrides(t.Context())
 	if err != nil {
@@ -195,7 +198,7 @@ func TestEnvBindingTakesTheCallersDerivation(t *testing.T) {
 
 func TestEnvBindingReadsTheProcessEnvironmentByDefault(t *testing.T) {
 	t.Setenv("APP_NAME", "from-process")
-	b := EnvBinding{Prefix: "APP_", Keys: []string{"name"}}
+	b := EnvBinding{OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"name"}}}
 
 	ov, err := b.Overrides(t.Context())
 	if err != nil {

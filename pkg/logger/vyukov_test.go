@@ -109,7 +109,10 @@ func BenchmarkRecorderWrite(b *testing.B) {
 		for _, mode := range []string{"Serial", "Parallel"} {
 			for _, variant := range []string{"Mutex", "Vyukov"} {
 				b.Run(workload.name+"/"+mode+"/"+variant, func(b *testing.B) {
-					r := &recorder{cfg: Options{Output: workload.output, BatchSize: workload.batch}}
+					r := &recorder{opts: Options{
+						OverrideSettings: Settings{BatchSize: workload.batch},
+						Dependencies:     Dependencies{Output: workload.output},
+					}}
 					var writer io.Writer = r
 					if variant == "Vyukov" {
 						writer = newRingWriter(r)
@@ -150,7 +153,10 @@ func benchmarkWrites(b *testing.B, writer io.Writer, line []byte, isParallel boo
 func TestRingWriterConcurrentReuse(t *testing.T) {
 	const producers, events = 2 * writeSlots, 128
 	var out bytes.Buffer
-	w := newRingWriter(&recorder{cfg: Options{Output: &out, BatchSize: 17}})
+	w := newRingWriter(&recorder{opts: Options{
+		OverrideSettings: Settings{BatchSize: 17},
+		Dependencies:     Dependencies{Output: &out},
+	}})
 	var group sync.WaitGroup
 	for id := range producers {
 		group.Go(func() {
@@ -197,7 +203,7 @@ func (selectiveWriter) Write(line []byte) (int, error) {
 }
 
 func TestRingWriterReturnsCallerError(t *testing.T) {
-	w := newRingWriter(&recorder{cfg: Options{Output: selectiveWriter{}}})
+	w := newRingWriter(&recorder{opts: Options{Dependencies: Dependencies{Output: selectiveWriter{}}}})
 	var group sync.WaitGroup
 	for i := range 4 * writeSlots {
 		group.Go(func() {
@@ -213,7 +219,10 @@ func TestRingWriterReturnsCallerError(t *testing.T) {
 
 func TestRingWriterSequenceWrap(t *testing.T) {
 	var out bytes.Buffer
-	w := newRingWriter(&recorder{cfg: Options{Output: &out, BatchSize: 64}})
+	w := newRingWriter(&recorder{opts: Options{
+		OverrideSettings: Settings{BatchSize: 64},
+		Dependencies:     Dependencies{Output: &out},
+	}})
 	// Start at the last full turn before the position counter wraps.
 	w.head = ^uint64(0) - writeSlots + 1
 	w.tail.Store(w.head)

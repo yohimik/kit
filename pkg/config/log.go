@@ -237,8 +237,8 @@ func GetLogger(ctx context.Context) Loggerx {
 }
 
 func (l *Loader) logger(ctx context.Context) Loggerx {
-	if l != nil && l.opts.Logger != nil {
-		return l.opts.Logger
+	if l != nil && l.opts.Dependencies.Logger != nil {
+		return l.opts.Dependencies.Logger
 	}
 	return GetLogger(ctx)
 }

@@ -218,9 +218,8 @@ func ExampleLoader_Resolve() {
 // typed: the file underneath, the environment over it, the flags over both.
 func ExampleEnvBinding() {
 	binding := config.EnvBinding{
-		Prefix:  "APP_",
-		Keys:    []string{"logLevel", "areas.libs.path"},
-		Environ: []string{"APP_LOGLEVEL=debug", "APP_AREAS_LIBS_PATH=elsewhere", "PATH=/usr/bin"},
+		OverrideSettings: config.EnvBindingSettings{Prefix: "APP_", Keys: []string{"logLevel", "areas.libs.path"}},
+		Dependencies:     config.EnvBindingDependencies{Environ: []string{"APP_LOGLEVEL=debug", "APP_AREAS_LIBS_PATH=elsewhere", "PATH=/usr/bin"}},
 	}
 
 	ov, err := binding.Overrides(context.Background())

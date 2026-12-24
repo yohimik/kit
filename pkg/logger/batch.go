@@ -33,7 +33,7 @@ func (l *Logger) Flush() error {
 
 func (r *recorder) write(line []byte) {
 	if _, err := r.Write(line); err != nil {
-		r.cfg.OnError(err)
+		r.opts.Dependencies.OnError(err)
 	}
 }
 
@@ -46,7 +46,8 @@ func (r *recorder) Write(line []byte) (int, error) {
 }
 
 func (r *recorder) writeLocked(line []byte) (int, error) {
-	if r.cfg.BatchSize <= singleEvent {
+	settings := r.opts.OverrideSettings
+	if settings.BatchSize <= singleEvent {
 		return r.writeOutput(line)
 	}
 	var err error
@@ -59,17 +60,17 @@ func (r *recorder) writeLocked(line []byte) (int, error) {
 	}
 	r.batch = append(r.batch, line...)
 	r.count++
-	if r.count == r.cfg.BatchSize || len(r.batch) == maxBatchBytes {
+	if r.count == settings.BatchSize || len(r.batch) == maxBatchBytes {
 		return len(line), r.flushLocked()
 	}
-	if r.count == singleEvent && r.cfg.FlushInterval > noInterval {
+	if r.count == singleEvent && settings.FlushInterval > noInterval {
 		r.startTimer()
 	}
 	return len(line), err
 }
 
 func (r *recorder) writeOutput(line []byte) (int, error) {
-	n, err := r.cfg.Output.Write(line)
+	n, err := r.opts.Dependencies.Output.Write(line)
 	if err == nil && n != len(line) {
 		return n, io.ErrShortWrite
 	}
@@ -78,7 +79,7 @@ func (r *recorder) writeOutput(line []byte) (int, error) {
 
 func (r *recorder) startTimer() {
 	var timer *time.Timer
-	timer = time.AfterFunc(r.cfg.FlushInterval, func() {
+	timer = time.AfterFunc(r.opts.OverrideSettings.FlushInterval, func() {
 		r.mu.Lock()
 		// Stop can lose a race with a callback waiting for the writer lock.
 		if r.timer != timer {
@@ -88,7 +89,7 @@ func (r *recorder) startTimer() {
 		err := r.flushLocked()
 		r.mu.Unlock()
 		if err != nil {
-			r.cfg.OnError(err)
+			r.opts.Dependencies.OnError(err)
 		}
 	})
 	r.timer = timer
@@ -99,7 +100,7 @@ func (r *recorder) Flush() error {
 	err := r.flushLocked()
 	r.mu.Unlock()
 	if err != nil {
-		r.cfg.OnError(err)
+		r.opts.Dependencies.OnError(err)
 	}
 	return err
 }

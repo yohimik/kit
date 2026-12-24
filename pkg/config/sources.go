@@ -12,9 +12,9 @@ type Sources struct {
 // flags supplied to NewLoader. Each call returns a fresh tree.
 func (l *Loader) LoadSettings(ctx context.Context) (*Tree, error) {
 	l = l.loader()
-	values, files, err := l.ReadSettings(ctx, l.opts.Path, Sources{
-		Environment: l.opts.Environment,
-		Flags:       l.opts.Flags,
+	values, files, err := l.ReadSettings(ctx, l.opts.OverrideSettings.Path, Sources{
+		Environment: l.opts.Dependencies.Environment,
+		Flags:       l.opts.OverrideSettings.Flags,
 	})
 	if err != nil {
 		return nil, err
@@ -25,7 +25,7 @@ func (l *Loader) LoadSettings(ctx context.Context) (*Tree, error) {
 // ReadSettings resolves the file and applies environment and flag overrides in
 // order. It ignores the path and layers configured for LoadSettings.
 // An empty path loads only the supplied layers. Files lists the active
-// dependencies in read order, suitable for watch.Options.Load.
+// dependencies in read order, suitable for watch.Dependencies.Load.
 func (l *Loader) ReadSettings(ctx context.Context, path string, sources Sources) (map[string]any, []string, error) {
 	l = l.loader()
 	if err := contextError(ctx); err != nil {
@@ -42,8 +42,8 @@ func (l *Loader) ReadSettings(ctx context.Context, path string, sources Sources)
 	if sources.Environment == nil {
 		return tree.Settings(l, sources.Flags), tree.Files, nil
 	}
-	if l.opts.Logger != nil && ctx != nil {
-		ctx = WithLogger(ctx, l.opts.Logger)
+	if l.opts.Dependencies.Logger != nil && ctx != nil {
+		ctx = WithLogger(ctx, l.opts.Dependencies.Logger)
 	}
 	env, err := sources.Environment.Overrides(ctx)
 	if err != nil {

@@ -42,9 +42,8 @@ func TestAllocationBudget(t *testing.T) {
 	decodeFull := buildDecodeFixtures()["full"]
 
 	binding := EnvBinding{
-		Prefix:  "APP_",
-		Keys:    []string{"name", "logLevel"},
-		Environ: []string{"APP_NAME=n", "APP_LOGLEVEL=warn", "PATH=/usr/bin"},
+		OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"name", "logLevel"}},
+		Dependencies:     EnvBindingDependencies{Environ: []string{"APP_NAME=n", "APP_LOGLEVEL=warn", "PATH=/usr/bin"}},
 	}
 
 	var operationErr error
@@ -148,7 +147,10 @@ func TestSettingsDoesNotAllocatePerLeaf(t *testing.T) {
 
 func TestUnmatchedEnvironmentAllocations(t *testing.T) {
 	ctx := t.Context()
-	binding := EnvBinding{Prefix: "APP_", Keys: []string{"name"}, Environ: []string{}}
+	binding := EnvBinding{
+		OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"name"}},
+		Dependencies:     EnvBindingDependencies{Environ: []string{}},
+	}
 	measure := func() float64 {
 		return testing.AllocsPerRun(allocationRunCount, func() {
 			if values, err := binding.Overrides(ctx); values != nil || err != nil {
@@ -158,7 +160,7 @@ func TestUnmatchedEnvironmentAllocations(t *testing.T) {
 	}
 	empty := measure()
 	for range benchmarkEnvKeyCount {
-		binding.Environ = append(binding.Environ, "APP_OTHER=unused")
+		binding.Dependencies.Environ = append(binding.Dependencies.Environ, "APP_OTHER=unused")
 	}
 	if got := measure(); got > empty {
 		t.Errorf("ignored variables increased allocations from %.0f to %.0f", empty, got)

@@ -31,8 +31,18 @@ type Shell struct {
 // CgroupShell runs each trusted condition in a new Linux cgroup v2 child.
 // It returns an error without running the script if isolation is unavailable.
 type CgroupShell struct {
+	OverrideSettings CgroupShellSettings
+	Dependencies     CgroupShellDependencies
+}
+
+// CgroupShellSettings selects the delegated Linux subtree.
+type CgroupShellSettings struct {
 	// Parent is the absolute path of a writable, delegated cgroup v2 directory.
 	Parent string
+}
+
+// CgroupShellDependencies supplies the interpreter and cleanup clock.
+type CgroupShellDependencies struct {
 	// Shell configures the interpreter, environment and timeout.
 	Shell Shell
 	// Clock controls cleanup deadlines. Nil inherits the loader clock or the
@@ -45,14 +55,14 @@ type CgroupShell struct {
 func bindConditionClock(condition Conditionx, source clock.Clockx) Conditionx {
 	switch shell := condition.(type) {
 	case CgroupShell:
-		if shell.Clock == nil {
-			shell.Clock = source
+		if shell.Dependencies.Clock == nil {
+			shell.Dependencies.Clock = source
 			return shell
 		}
 	case *CgroupShell:
-		if shell != nil && shell.Clock == nil {
+		if shell != nil && shell.Dependencies.Clock == nil {
 			bound := *shell
-			bound.Clock = source
+			bound.Dependencies.Clock = source
 			return &bound
 		}
 	}

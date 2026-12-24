@@ -29,7 +29,9 @@ type app struct {
 var document = []byte(`{"name":"web","debug":true,"tags":["api","v1"],"server":{"host":"localhost","port":8080}}`)
 
 func loadKit(ctx context.Context, dst *app) error {
-	l := config.NewLoader(config.Options{ReadFile: func(string) ([]byte, error) { return document, nil }})
+	l := config.NewLoader(config.Options{
+		Dependencies: config.Dependencies{ReadFile: func(string) ([]byte, error) { return document, nil }},
+	})
 	tree, err := l.ReadTree(ctx, "app.json")
 	if err != nil {
 		return err

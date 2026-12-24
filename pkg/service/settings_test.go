@@ -32,22 +32,31 @@ func (testLogHooks) Format(record logger.Record) ([]byte, error) {
 func TestEndToEndLoggingDependencies(t *testing.T) {
 	var out bytes.Buffer
 	hooks := testLogHooks{}
+	serviceClock := clock.NewMock(clock.MockOptions{Start: time.Unix(60, 0)})
+	logClock := clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0)})
 	loader := config.NewLoader(config.Options{
-		Flags: config.Overrides{
-			"logger.level": "debug", "dependencies.logOutput": "ignored",
+		OverrideSettings: config.Settings{
+			Flags: config.Overrides{
+				"logger.level":            "debug",
+				"dependencies.log.output": "ignored",
+				"dependencies.log.clock":  "ignored",
+			},
 		},
 	})
 	s := service.New(service.Options{
 		OverrideSettings: service.Settings{Logger: service.LogSettings{Level: logger.LevelWarn}},
 		Dependencies: service.Dependencies{
-			Config:    loader,
-			LogOutput: &out, LogFormatter: hooks, LogTransform: hooks,
-			Clock: clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0)}),
+			Config: loader,
+			Clock:  serviceClock,
+			Log:    logger.Dependencies{Clock: logClock, Output: &out, Formatter: hooks, Transform: hooks},
 		},
 	})
 	defer s.Stop()
 	if err := s.Load(); err != nil {
 		t.Fatal(err)
+	}
+	if s.Clock() != serviceClock {
+		t.Fatal("logger clock replaced the service clock")
 	}
 	s.Logger().Debug("ready")
 	if got := out.String(); got != "1970-01-01T00:00:00Z READY" {
@@ -79,13 +88,21 @@ func TestEndToEndNameSources(t *testing.T) {
 			}
 			var out bytes.Buffer
 			loader := config.NewLoader(config.Options{
-				Path:        path,
-				Environment: config.EnvBinding{Prefix: "APP_", Keys: []string{"name"}, Environ: test.env},
-				Flags:       overrides,
+				OverrideSettings: config.Settings{Path: path, Flags: overrides},
+				Dependencies: config.Dependencies{
+					Environment: config.EnvBinding{
+						OverrideSettings: config.EnvBindingSettings{Prefix: "APP_", Keys: []string{"name"}},
+						Dependencies:     config.EnvBindingDependencies{Environ: test.env},
+					},
+				},
 			})
 			opts := service.Options{
 				OverrideSettings: service.Settings{Name: "default", Logger: service.LogSettings{Level: logger.LevelDebug}},
-				Dependencies:     service.Dependencies{Config: loader, Flags: parser, LogOutput: &out},
+				Dependencies: service.Dependencies{
+					Config: loader,
+					Flags:  parser,
+					Log:    logger.Dependencies{Output: &out},
+				},
 			}
 			s := service.New(opts)
 			defer s.Stop()
@@ -118,14 +135,17 @@ func TestEndToEndRenameWithSharedLogger(t *testing.T) {
 	for _, mode := range []string{"injected", "inherited"} {
 		t.Run(mode, func(t *testing.T) {
 			var out bytes.Buffer
-			base, err := logger.New(logger.Options{Output: &out, BatchSize: 64})
+			base, err := logger.New(logger.Options{
+				OverrideSettings: logger.Settings{BatchSize: 64},
+				Dependencies:     logger.Dependencies{Output: &out},
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
 			parent := base.With(logger.Str("region", "west"))
 			ctx := t.Context()
 			loader := config.NewLoader(config.Options{
-				Flags: config.Overrides{"name": "after", "logger.level": "invalid"},
+				OverrideSettings: config.Settings{Flags: config.Overrides{"name": "after", "logger.level": "invalid"}},
 			})
 			opts := service.Options{
 				OverrideSettings: service.Settings{Name: "before"},
@@ -181,12 +201,13 @@ func TestEndToEndFailedNameLoad(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out bytes.Buffer
-			loader := config.NewLoader(config.Options{
-				Path: path,
-			})
+			loader := config.NewLoader(config.Options{OverrideSettings: config.Settings{Path: path}})
 			s := service.New(service.Options{
 				OverrideSettings: service.Settings{Name: "startup"},
-				Dependencies:     service.Dependencies{Config: loader, LogOutput: &out},
+				Dependencies: service.Dependencies{
+					Config: loader,
+					Log:    logger.Dependencies{Output: &out},
+				},
 			})
 			defer s.Stop()
 			initial := s.Context()

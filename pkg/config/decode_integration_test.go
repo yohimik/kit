@@ -32,8 +32,10 @@ areas:
 	t.Setenv("KIT_DEPLOY_FLOW_BUILD", "lint,test")
 	t.Setenv("KIT_DEPLOY_UNUSED", "private-value")
 	rec := newRecorder(LevelTrace)
-	l := NewLoader(Options{Logger: rec})
-	binding := EnvBinding{Prefix: "KIT_DEPLOY_", Keys: []string{"concurrency", "strict", "flow.build"}}
+	l := NewLoader(Options{Dependencies: Dependencies{Logger: rec}})
+	binding := EnvBinding{
+		OverrideSettings: EnvBindingSettings{Prefix: "KIT_DEPLOY_", Keys: []string{"concurrency", "strict", "flow.build"}},
+	}
 	base := Overrides{"name": "command", "tags": []string{"a,b", "c"}}
 	flags := MergeOverrides(base, Overrides{"name": "release", "quiet": false})
 	values, files, err := l.ReadSettings(t.Context(), path, Sources{Environment: binding, Flags: flags})
@@ -103,7 +105,7 @@ func TestEndToEndDecodeFormats(t *testing.T) {
 
 func TestEndToEndDecodeInvalidFields(t *testing.T) {
 	rec := newRecorder(LevelDebug)
-	l := NewLoader(Options{Logger: rec})
+	l := NewLoader(Options{Dependencies: Dependencies{Logger: rec}})
 	dir := t.TempDir()
 	for _, tc := range []struct {
 		body, at string
@@ -153,24 +155,24 @@ func TestEndToEndDecodeInvalidFields(t *testing.T) {
 
 func TestEndToEndCustomEnvironmentBindings(t *testing.T) {
 	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: `{"feature":false,"log":{"level":"info"}}`})
-	l := NewLoader(Options{KeyDelim: "::"})
+	l := NewLoader(Options{OverrideSettings: Settings{KeyDelim: "::"}})
 	env := EnvBinding{
-		Prefix: "APP_", KeyDelim: "::", Keys: []string{"log::level", "région-code"},
-		Environ: []string{"malformed", "APP_LOG_LEVEL=debug", "APP_RÉGION_CODE=eu"},
+		OverrideSettings: EnvBindingSettings{Prefix: "APP_", KeyDelim: "::", Keys: []string{"log::level", "région-code"}},
+		Dependencies:     EnvBindingDependencies{Environ: []string{"malformed", "APP_LOG_LEVEL=debug", "APP_RÉGION_CODE=eu"}},
 	}
 	values, _, err := l.ReadSettings(t.Context(), path, Sources{Environment: env})
 	if err != nil || values["log"].(map[string]any)["level"] != "debug" || values["région-code"] != "eu" {
 		t.Fatalf("unexpected mapping %v, %v", values, err)
 	}
-	env.Keys = []string{"log::level", "log-level"}
+	env.OverrideSettings.Keys = []string{"log::level", "log-level"}
 	values, files, err := l.ReadSettings(t.Context(), path, Sources{Environment: env})
 	if err == nil || !strings.Contains(err.Error(), "APP_LOG_LEVEL") || values != nil || files != nil {
 		t.Fatalf("ambiguous binding: %v, %v, %v", values, files, err)
 	}
 	for _, keys := range [][]string{{"first"}, {"first", "second"}} {
 		ctx, cancel := context.WithCancel(t.Context())
-		env.Keys = keys
-		env.Bind = func(prefix, key string) string { cancel(); return EnvVarName(prefix, key, ".") }
+		env.OverrideSettings.Keys = keys
+		env.Dependencies.Bind = func(prefix, key string) string { cancel(); return EnvVarName(prefix, key, ".") }
 		_, _, err := l.ReadSettings(ctx, path, Sources{Environment: env})
 		cancel()
 		if !errors.Is(err, context.Canceled) {
@@ -188,12 +190,16 @@ func TestEndToEndCustomParserIsolation(t *testing.T) {
 		1: "numeric", "1": "string", true: "boolean", "other": "field",
 	}
 	original := map[string]any{"custom": shared, "tags": []string{"release"}, "hooks": []any{map[string]any{"url": "local"}}}
-	l := NewLoader(Options{Formats: map[string]Unmarshal{"": func(data []byte) (any, error) {
-		if string(data) != "staging" {
-			t.Fatalf("wrong input %q", data)
-		}
-		return original, nil
-	}}})
+	l := NewLoader(Options{
+		Dependencies: Dependencies{
+			Formats: map[string]Unmarshal{"": func(data []byte) (any, error) {
+				if string(data) != "staging" {
+					t.Fatalf("wrong input %q", data)
+				}
+				return original, nil
+			}},
+		},
+	})
 	tree, err := l.ReadTree(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)

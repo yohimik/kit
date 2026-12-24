@@ -51,7 +51,7 @@ func (l *Loader) ReadTree(ctx context.Context, path string) (*Tree, error) {
 	var start time.Time
 	isDebugEnabled := log.Enabled(LevelDebug)
 	if isDebugEnabled {
-		start = l.opts.Clock.Now()
+		start = l.opts.Dependencies.Clock.Now()
 	}
 	r := &refResolver{loader: l, log: log}
 	doc, err := r.readDocument(ctx, path)
@@ -64,7 +64,7 @@ func (l *Loader) ReadTree(ctx context.Context, path string) (*Tree, error) {
 	}
 	if isDebugEnabled {
 		log.Log(LevelDebug, EventTreeLoaded, Str(pathFieldKey, path), Num(filesFieldKey, len(r.files)),
-			Str(durationFieldKey, l.opts.Clock.Now().Sub(start).String()))
+			Str(durationFieldKey, l.opts.Dependencies.Clock.Now().Sub(start).String()))
 	}
 	return &Tree{Root: root, Files: r.files}, nil
 }
@@ -93,21 +93,21 @@ func (r *refResolver) readDocument(ctx context.Context, path string) (any, error
 		return nil, &FileError{Path: path, Err: err}
 	}
 	r.files = append(r.files, path)
-	if r.loader.opts.Formats != nil {
+	if r.loader.opts.Dependencies.Formats != nil {
 		// Custom parsers may return shared trees.
 		doc = cloneValue(doc)
-	} else if source.format == jsonExtension && r.loader.opts.RefKey == DefaultRefKey &&
+	} else if source.format == jsonExtension && r.loader.opts.OverrideSettings.RefKey == DefaultRefKey &&
 		!isPossibleJSONKey(source.content, jsonReferenceName) {
 		return doc, nil
 	}
-	if r.loader.opts.Condition == nil {
+	if r.loader.opts.Dependencies.Condition == nil {
 		return r.resolveValue(ctx, doc, path, rootKeyPath)
 	}
 	// Keep each file's original bytes available until its first condition.
 	// Nested references must check their own document independently.
 	previous := r.conditionJSON
 	r.conditionJSON = nil
-	if source.format == jsonExtension && (r.loader.opts.Formats != nil || isConditionCheckRequired(source.content, doc)) {
+	if source.format == jsonExtension && (r.loader.opts.Dependencies.Formats != nil || isConditionCheckRequired(source.content, doc)) {
 		r.conditionJSON = source.content
 	}
 	resolved, err := r.resolveValue(ctx, doc, path, rootKeyPath)
@@ -201,7 +201,7 @@ func (r *refResolver) resolveObject(ctx context.Context, node map[string]any, fi
 			Err: missingOverrideTargetError(targets, base)}
 	}
 	for _, key := range SortedKeys(node) {
-		if key == r.loader.opts.RefKey {
+		if key == r.loader.opts.OverrideSettings.RefKey {
 			continue
 		}
 		resolved, err := r.resolveValue(ctx, node[key], file, KeyPath(label, key))
@@ -341,9 +341,9 @@ func (r *refResolver) pushReference(file, label, target string) error {
 			return &RefChainError{Err: ErrRefCycle, Chain: r.formatChain(target)}
 		}
 	}
-	if len(r.chain) > r.loader.opts.MaxRefDepth {
+	if len(r.chain) > r.loader.opts.OverrideSettings.MaxRefDepth {
 		return &RefChainError{Err: ErrRefDepth, Chain: r.formatChain(target),
-			Depth: r.loader.opts.MaxRefDepth}
+			Depth: r.loader.opts.OverrideSettings.MaxRefDepth}
 	}
 	return nil
 }
@@ -358,7 +358,7 @@ func (r *refResolver) formatChain(last string) []string {
 
 func (r *refResolver) readRefTargets(ctx context.Context, node map[string]any, file string) ([]string, bool, error) {
 	l := r.loader
-	raw, ok := node[l.opts.RefKey]
+	raw, ok := node[l.opts.OverrideSettings.RefKey]
 	if !ok {
 		return nil, referenceAbsent, nil
 	}
@@ -376,7 +376,7 @@ func (r *refResolver) readRefTargets(ctx context.Context, node map[string]any, f
 		return targets, referencePresent, err
 	case []any:
 		if len(value) == noEntries {
-			return nil, referencePresent, fmt.Errorf(emptyTargetsErrorFormat, ErrRefTarget, l.opts.RefKey)
+			return nil, referencePresent, fmt.Errorf(emptyTargetsErrorFormat, ErrRefTarget, l.opts.OverrideSettings.RefKey)
 		}
 		// Check the whole list before running a command with side effects.
 		for i, item := range value {
@@ -385,7 +385,7 @@ func (r *refResolver) readRefTargets(ctx context.Context, node map[string]any, f
 					return nil, referencePresent, err
 				}
 			} else if !isReferencePath(item) {
-				return nil, referencePresent, fmt.Errorf(invalidTargetErrorFormat, ErrRefTarget, l.opts.RefKey, i)
+				return nil, referencePresent, fmt.Errorf(invalidTargetErrorFormat, ErrRefTarget, l.opts.OverrideSettings.RefKey, i)
 			}
 		}
 		targets := make([]string, initialLength, len(value))
@@ -452,7 +452,7 @@ func (l *Loader) readSource(ctx context.Context, log Loggerx, path string) (file
 	if err := contextError(ctx); err != nil {
 		return fileSource{}, err
 	}
-	content, err := l.opts.ReadFile(path)
+	content, err := l.opts.Dependencies.ReadFile(path)
 	if ctxErr := contextError(ctx); ctxErr != nil {
 		return fileSource{}, ctxErr
 	}
@@ -460,7 +460,7 @@ func (l *Loader) readSource(ctx context.Context, log Loggerx, path string) (file
 		return fileSource{}, err
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	formats := l.opts.Formats
+	formats := l.opts.Dependencies.Formats
 	if formats == nil {
 		formats = builtinFormats
 	}

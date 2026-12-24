@@ -22,7 +22,7 @@ const (
 	invalidScriptByte        = 0
 	invalidConditionFormat   = "%w: expected a nonempty if script, then, optional elif list and optional else"
 	invalidBranchErrorFormat = "%w: each conditional branch must contain a path or a nonempty list of paths"
-	disabledConditionFormat  = "%w: script conditions require Options.Condition"
+	disabledConditionFormat  = "%w: script conditions require Options.Dependencies.Condition"
 	failedConditionFormat    = "%w: evaluating reference condition: %w"
 	missingBranchErrorFormat = "%w: no condition matched and no else branch was supplied"
 )
@@ -88,16 +88,16 @@ func validateClause(clause map[string]any) error {
 }
 
 func (r *refResolver) appendConditional(ctx context.Context, targets []string, selector map[string]any, file string) ([]string, error) {
-	evaluator := r.loader.opts.Condition
+	evaluator := r.loader.opts.Dependencies.Condition
 	if evaluator == nil {
 		return nil, fmt.Errorf(disabledConditionFormat, ErrRefTarget)
 	}
-	if len(r.chain) >= r.loader.opts.MaxRefDepth {
+	if len(r.chain) >= r.loader.opts.OverrideSettings.MaxRefDepth {
 		return nil, ErrRefDepth
 	}
 	if raw := r.conditionJSON; raw != nil {
 		r.conditionJSON = nil
-		if r.loader.opts.Formats == nil || json.Valid(raw) {
+		if r.loader.opts.Dependencies.Formats == nil || json.Valid(raw) {
 			if err := checkJSONSelector(json.NewDecoder(bytes.NewReader(raw))); err != nil {
 				return nil, err
 			}

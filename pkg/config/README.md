@@ -23,6 +23,10 @@ to code that supplies sources on each read. `Loaderx` includes `LoadSettings`, d
 `Treex` renders or clones a tree,
 `Optionsx` supplies rendering options and `PreparedEditx` commits an edit.
 
+In `config.Options`, put the path, parsed flags, reference rules and key delimiter in
+`OverrideSettings`. Pass the reader, environment binding, parsers, condition evaluator,
+clock and logger in `Dependencies`. The loader fills in missing defaults on its own copy.
+
 Use `NewEnvBinding(EnvBindingOptions{...})`, `NewShell(ShellOptions{...})` and
 `NewCgroupShell(CgroupShellOptions{...})` to copy the supplied key or environment slices.
 An omitted environment inherits the process environment. An explicit empty slice stays empty.
@@ -100,7 +104,7 @@ areas:
   lists end to end. Files that disagree about what they hold are refused rather than guessed at.
 - A file is never cached between positions, which is what makes a file appearing twice in one chain, and only that,
   a cycle. The error names every hop that closed it.
-- Nesting is capped (`Options.MaxRefDepth`, 32 by default), which catches the loops the chain check cannot see, such
+- Nesting is capped (`Settings.MaxRefDepth`, 32 by default), which catches the loops the chain check cannot see, such
   as two names for one file through a symlink.
 
 `Tree.Files` is every file the tree was read from, in the order it was read. That is what a watch set is derived from,
@@ -114,7 +118,9 @@ directories, even when it ultimately chooses a different configuration.
 
 ```go
 loader := config.NewLoader(config.Options{
-    Condition: config.Shell{Timeout: 2 * time.Second},
+    Dependencies: config.Dependencies{
+        Condition: config.Shell{Timeout: 2 * time.Second},
+    },
 })
 tree, err := loader.ReadTree(ctx, "app.yaml")
 ```
@@ -167,11 +173,14 @@ Give it the absolute path of a writable [cgroup v2 subtree](https://docs.kernel.
 delegated to the application. The ordinary `config.Shell` never checks or creates cgroups.
 
 ```go
-loader := config.NewLoader(config.Options{
-    Condition: config.CgroupShell{
-        Parent: "/sys/fs/cgroup/my-service/conditions",
-        Shell:  config.Shell{Timeout: 2 * time.Second},
+shell := config.NewCgroupShell(config.CgroupShellOptions{
+    OverrideSettings: config.CgroupShellSettings{Parent: "/sys/fs/cgroup/my-service/conditions"},
+    Dependencies: config.CgroupShellDependencies{
+        Shell: config.Shell{Timeout: 2 * time.Second},
     },
+})
+loader := config.NewLoader(config.Options{
+    Dependencies: config.Dependencies{Condition: shell},
 })
 ```
 
@@ -179,7 +188,7 @@ Each evaluation creates a private child under `Parent` and starts the shell dire
 On exit, timeout or cancellation the loader kills remaining jobs and removes the private
 cgroup, including any nested cgroups created by the script. It leaves the parent and sibling
 evaluations alone. Cleanup retries share a one-second deadline across the subtree.
-`CgroupShell.Clock` takes precedence over the loader clock. Standalone evaluations use
+`CgroupShellDependencies.Clock` takes precedence over the loader clock. Standalone evaluations use
 the system clock by default. An independent timeout bounds retries even when the supplied
 clock is frozen or moves backward.
 If cleanup fails for one child, the loader continues removing other children within
@@ -276,12 +285,12 @@ Configure the sources once when creating a loader. Each call to `LoadSettings` r
 references, applies the declared environment variables and then applies the explicitly supplied flags.
 
 ```go
+binding := config.NewEnvBinding(config.EnvBindingOptions{
+    OverrideSettings: config.EnvBindingSettings{Prefix: "APP_", Keys: []string{"server.port"}},
+})
 loader := config.NewLoader(config.Options{
-    Path: "app.yaml",
-    Environment: config.NewEnvBinding(config.EnvBindingOptions{
-        Prefix: "APP_", Keys: []string{"server.port"},
-    }),
-    Flags: flagOverrides,
+    OverrideSettings: config.Settings{Path: "app.yaml", Flags: flagOverrides},
+    Dependencies:     config.Dependencies{Environment: binding},
 })
 tree, err := loader.LoadSettings(ctx)
 if err != nil {
@@ -298,7 +307,7 @@ An explicit false, zero, empty string or empty list replaces the earlier value. 
 object even when the environment supplied a nested key. `Environment` accepts any `EnvBindingx` implementation.
 
 Use `ReadSettings` when the path or bindings vary per call. This method uses only the supplied path and
-sources, independent of the ones configured for `LoadSettings`. Its return values fit `watch.Options.Load`.
+sources, independent of the ones configured for `LoadSettings`. Its return values fit `watch.Dependencies.Load`.
 
 ```go
 values, files, err := loader.ReadSettings(ctx, path, config.Sources{Flags: flagOverrides})
@@ -326,9 +335,11 @@ Opt-in and closed: a binding names the keys it will accept.
 
 ```go
 ov, err := config.EnvBinding{
-    Prefix: "APP_",
-    Keys:   []string{"logLevel", "areas.libs.path"},
-    Strict: true,
+    OverrideSettings: config.EnvBindingSettings{
+        Prefix:   "APP_",
+        Keys:     []string{"logLevel", "areas.libs.path"},
+        IsStrict: true,
+    },
 }.Overrides(ctx)
 
 if err != nil {
@@ -339,7 +350,7 @@ settings := tree.Settings(l, ov)
 
 The derivation runs one way, from a declared key to a variable name, and never the other. Splitting a variable name
 back into key levels is where an automatic binding has to guess whether `LOG_LEVEL` is `log.level` or `logLevel`, and
-the guess is wrong for somebody. `Strict` makes a prefixed variable that no declared key answers to an error, which
+the guess is wrong for somebody. `IsStrict` makes a prefixed variable that no declared key answers to an error, which
 turns a typo in a deployment manifest into a failure at startup. With strict mode off and warning logs disabled,
 the loader skips unmatched variables without collecting or sorting their names.
 
@@ -376,7 +387,7 @@ selected path. Repeated fields in a JSON condition return `ErrFoldCollision` bef
 An edit to a local override skips the condition. `ResolveEdit` refuses to follow a reference from a
 multi-document YAML stream.
 
-If `Options.Formats` replaces a parser, `ResolveEdit` uses that parser to locate references.
+If `Dependencies.Formats` replaces a parser, `ResolveEdit` uses that parser to locate references.
 The parser must reject ambiguous keys in its own syntax. `ApplyEdits` still writes only JSON and YAML.
 
 For YAML, use the key names returned by `ReadTree`. For example, an edit to `"42"` updates a key
@@ -406,23 +417,19 @@ type adapter struct{ log *slog.Logger }
 func (a adapter) Enabled(l config.Level) bool { return a.log.Enabled(ctx, level(l)) }
 func (a adapter) Log(l config.Level, event string, fields ...config.Field) { /* ... */ }
 
-l := config.NewLoader(config.Options{Logger: adapter{log}})
+l := config.NewLoader(config.Options{Dependencies: config.Dependencies{Logger: adapter{log}}})
 ```
 
-Use `WithLogger(ctx, log)` for a per-call logger. An explicit `Options.Logger` takes precedence.
+Use `WithLogger(ctx, log)` for a per-call logger. An explicit `Dependencies.Logger` takes precedence.
 The loader checks `Enabled` before building fields or measuring load duration.
 
-`Options.Clock` accepts a [Kit clock](../clock) and defaults to `clock.System`. The loader also
+`Dependencies.Clock` accepts a [Kit clock](../clock) and defaults to `clock.System`. The loader also
 passes this clock to a [cgroup shell](#stop-detached-jobs-on-linux) without its own clock. The duration in
 `config.tree.loaded` measures the time between two readings, including reference resolution.
 Use a mock clock for deterministic durations. Shell timeouts, the cleanup time limit and watch
 debounce continue to run even when that clock is frozen.
 
-## API naming
-
-The interface is `Loggerx`; `Logger` remains as a deprecated alias for source compatibility. `Options.Logger` and
-`WithLogger` are unchanged, because a field and a function are named for what they hold and what they do rather than
-for the capability the interface describes.
+The logging interface is `Loggerx`. `Logger` remains a deprecated alias.
 
 ## Watching
 
@@ -430,8 +437,11 @@ for the capability the interface describes.
 
 ```go
 w, err := watch.Start(ctx, watch.Options[Config]{
-    Load:     load,          // returns the value and the files it came from
-    OnUpdate: func(cfg Config) { current.Store(&cfg) },
+    OverrideSettings: watch.Settings{Debounce: 250 * time.Millisecond},
+    Dependencies: watch.Dependencies[Config]{
+        Load:     load, // returns the value and the files it came from
+        OnUpdate: func(cfg Config) { current.Store(&cfg) },
+    },
 })
 if err != nil {
     return err
@@ -509,9 +519,9 @@ of this one.
 
 ## Not here today
 
-- No remote providers such as etcd, Consul, or S3. `Options.ReadFile` is the seam a caller reaches through, and a
+- No remote providers such as etcd, Consul, or S3. `Dependencies.ReadFile` is the seam a caller reaches through, and a
   provider belongs in a module of its own rather than in this one's dependency list.
-- No dotenv, INI or HCL. `Options.Formats` takes a parser for any extension, so these are a caller's to register.
+- No dotenv, INI or HCL. `Dependencies.Formats` takes a parser for any extension, so these are a caller's to register.
 - No defaults or alias registration. Defaults belong to the struct the decode fills, before or after it runs; an alias
   is a second setter pointing at the same field. Both are non-goals rather than gaps.
 

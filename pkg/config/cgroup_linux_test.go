@@ -44,7 +44,7 @@ func TestEndToEndCgroupShellRefusesInvalidParents(t *testing.T) {
 		{filepath.Join(dir, "missing"), os.ErrNotExist},
 		{dir, errors.ErrUnsupported},
 	} {
-		shell := CgroupShell{Parent: tc.parent}
+		shell := CgroupShell{OverrideSettings: CgroupShellSettings{Parent: tc.parent}}
 		if ok, err := shell.Evaluate(t.Context(), "echo ran > marker", dir); ok || !errors.Is(err, tc.want) {
 			t.Fatalf("parent %q returned %t, %v", tc.parent, ok, err)
 		}
@@ -74,9 +74,12 @@ func TestEndToEndCgroupShell(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			shell := CgroupShell{Parent: parent, Shell: Shell{Env: []string{"STAGE=live", "PATH=" + os.Getenv("PATH")}}}
+			shell := CgroupShell{
+				OverrideSettings: CgroupShellSettings{Parent: parent},
+				Dependencies:     CgroupShellDependencies{Shell: Shell{Env: []string{"STAGE=live", "PATH=" + os.Getenv("PATH")}}},
+			}
 			if tc.want != nil {
-				shell.Shell.Timeout = 500 * time.Millisecond
+				shell.Dependencies.Shell.Timeout = 500 * time.Millisecond
 			}
 			// A detached session must stay inside the evaluation's cgroup.
 			const start = `[ "$STAGE" = live ] || exit 3
@@ -118,19 +121,22 @@ func TestEndToEndCgroupShellReference(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"$ref":{"if":"false","then":"missing.json","elif":[{"if":"test -f live.json","then":"live.json"}]}}`})
 	writeFile(t, fileFixture{dir: dir, name: "live.json", body: `{"stage":"live"}`})
-	shell := CgroupShell{Parent: parent}
-	tree, err := NewLoader(Options{Condition: shell}).ReadTree(t.Context(), path)
+	shell := CgroupShell{OverrideSettings: CgroupShellSettings{Parent: parent}}
+	tree, err := NewLoader(Options{Dependencies: Dependencies{Condition: shell}}).ReadTree(t.Context(), path)
 	if err != nil || tree.Root["stage"] != "live" {
 		t.Fatalf("read returned %v, %v", tree, err)
 	}
-	shell.Shell.Path = filepath.Join(dir, "missing-shell")
+	shell.Dependencies.Shell.Path = filepath.Join(dir, "missing-shell")
 	if ok, err := shell.Evaluate(t.Context(), "true", dir); ok || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing shell returned %t, %v", ok, err)
 	}
 }
 
 func BenchmarkCgroupShellCondition(b *testing.B) {
-	shell := CgroupShell{Parent: newTestCgroupParent(b), Shell: Shell{Env: []string{"STAGE=production"}}}
+	shell := CgroupShell{
+		OverrideSettings: CgroupShellSettings{Parent: newTestCgroupParent(b)},
+		Dependencies:     CgroupShellDependencies{Shell: Shell{Env: []string{"STAGE=production"}}},
+	}
 	dir := b.TempDir()
 	ctx := b.Context()
 	b.ReportAllocs()
@@ -181,7 +187,7 @@ func TestEndToEndCgroupLaunchFailure(t *testing.T) {
 }
 
 func TestEndToEndCgroupShellCancellation(t *testing.T) {
-	shell := CgroupShell{Parent: newTestCgroupParent(t)}
+	shell := CgroupShell{OverrideSettings: CgroupShellSettings{Parent: newTestCgroupParent(t)}}
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -234,7 +240,7 @@ func TestEndToEndCgroupNestedCleanup(t *testing.T) {
 
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
-	shell := CgroupShell{Parent: parent}
+	shell := CgroupShell{OverrideSettings: CgroupShellSettings{Parent: parent}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := shell.Evaluate(ctx, `setsid sh -c 'echo $$ > ready; exec sleep 5' & wait`, dir)
@@ -309,8 +315,9 @@ func TestEndToEndCgroupCleanupBoundaries(t *testing.T) {
 	if err := os.Mkdir(removable, 0755); err != nil {
 		t.Fatal(err)
 	}
+	shell := CgroupShell{Dependencies: CgroupShellDependencies{Clock: source}}
 	var cause *os.PathError
-	if err := (CgroupShell{Clock: source}).removeGroup(group); !errors.As(err, &cause) || cause.Path != leaf || !errors.Is(err, syscall.ENOTEMPTY) {
+	if err := shell.removeGroup(group); !errors.As(err, &cause) || cause.Path != leaf || !errors.Is(err, syscall.ENOTEMPTY) {
 		t.Fatalf("expected leaf failure, got %v", err)
 	}
 	if _, err := os.Stat(removable); !errors.Is(err, os.ErrNotExist) {
@@ -319,7 +326,7 @@ func TestEndToEndCgroupCleanupBoundaries(t *testing.T) {
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
-	if err := (CgroupShell{Clock: source}).removeGroup(group); !errors.Is(err, syscall.ENOTEMPTY) {
+	if err := shell.removeGroup(group); !errors.Is(err, syscall.ENOTEMPTY) {
 		t.Fatalf("expected link left in place, got %v", err)
 	}
 	if _, err := os.Stat(leaf); !errors.Is(err, os.ErrNotExist) {
@@ -331,7 +338,10 @@ func TestEndToEndCgroupCleanupBoundaries(t *testing.T) {
 }
 
 func BenchmarkCgroupBackgroundJob(b *testing.B) {
-	shell := CgroupShell{Parent: newTestCgroupParent(b), Shell: Shell{Env: []string{"STAGE=production"}}}
+	shell := CgroupShell{
+		OverrideSettings: CgroupShellSettings{Parent: newTestCgroupParent(b)},
+		Dependencies:     CgroupShellDependencies{Shell: Shell{Env: []string{"STAGE=production"}}},
+	}
 	dir := b.TempDir()
 	ctx := b.Context()
 	b.ReportAllocs()
@@ -359,7 +369,7 @@ func TestEndToEndCgroupParentThroughLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Resolve the parent of the link target, as the kernel does for mkdir.
-	shell := CgroupShell{Parent: link + "/.."}
+	shell := CgroupShell{OverrideSettings: CgroupShellSettings{Parent: link + "/.."}}
 	if ok, err := shell.Evaluate(t.Context(), "true", dir); !ok || err != nil {
 		t.Fatalf("delegated parent via link returned %t, %v", ok, err)
 	}
@@ -406,8 +416,8 @@ func TestEndToEndCgroupCleanupClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := advancingClock{clock.NewMock(clock.MockOptions{})}
-	loader := NewLoader(Options{Condition: CgroupShell{}, Clock: source})
-	shell := loader.Options().Condition.(CgroupShell)
+	loader := NewLoader(Options{Dependencies: Dependencies{Condition: CgroupShell{}, Clock: source}})
+	shell := loader.Options().Dependencies.Condition.(CgroupShell)
 	err := shell.removeGroup(group)
 	var cause *os.PathError
 	if !errors.As(err, &cause) || !errors.Is(err, syscall.EBUSY) || cause.Path != filepath.Dir(leaf) {

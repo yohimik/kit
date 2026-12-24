@@ -12,8 +12,11 @@ import (
 
 func ExampleNew() {
 	log, err := logger.New(logger.Options{
-		Output: os.Stdout,
-		Clock:  clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0).UTC()}),
+		OverrideSettings: logger.Settings{Level: logger.LevelDebug},
+		Dependencies: logger.Dependencies{
+			Output: os.Stdout,
+			Clock:  clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0).UTC()}),
+		},
 	})
 	if err != nil {
 		panic(err)

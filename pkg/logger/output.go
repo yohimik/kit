@@ -48,17 +48,16 @@ type Transformx interface {
 	Transform(Record) Record
 }
 
-// Options selects a destination and encoding. The zero value writes JSON
-// at info and above to standard error. Hooks must support concurrent calls.
+// Options configures a logger. Its zero value writes JSON at info and above to standard error.
 type Options struct {
-	Level     Level
-	Format    Format
-	Output    io.Writer
-	Formatter Formatterx
-	Transform Transformx
-	OnError   func(error)
-	// Clock supplies event timestamps and defaults to clock.System.
-	Clock clock.Clockx
+	OverrideSettings Settings
+	Dependencies     Dependencies
+}
+
+// Settings controls filtering, encoding, traces and batching.
+type Settings struct {
+	Level  Level
+	Format Format
 	// IsStackOmitted suppresses automatic stack traces for error and fatal events.
 	IsStackOmitted bool
 	// BatchSize is the maximum events per write. Zero and one write immediately.
@@ -67,36 +66,58 @@ type Options struct {
 	FlushInterval time.Duration
 }
 
+// Dependencies supplies the destination, clock and hooks. Hooks must support concurrent calls.
+type Dependencies struct {
+	// Output defaults to standard error and remains owned by the caller.
+	Output io.Writer
+	// Clock supplies event timestamps and defaults to clock.System.
+	Clock     clock.Clockx
+	Formatter Formatterx
+	Transform Transformx
+	OnError   func(error)
+}
+
 // Config is the original name for Options.
 type Config = Options
 
-// New validates cfg and returns a logger. The caller owns the output.
-func New(cfg Options) (*Logger, error) {
-	if cfg.Level < LevelTrace || cfg.Level > LevelDisabled {
-		return nil, fmt.Errorf(invalidLevelFormat, cfg.Level)
+// New validates the settings and fills missing dependencies. The caller owns the output.
+func New(opts Options) (*Logger, error) {
+	if err := opts.OverrideSettings.validate(); err != nil {
+		return nil, err
 	}
-	if cfg.BatchSize < noEvents {
-		return nil, errors.New(invalidBatchSizeMessage)
-	}
-	if cfg.FlushInterval < noInterval {
-		return nil, errors.New(invalidIntervalMessage)
-	}
-	if cfg.Output == nil {
-		cfg.Output = os.Stderr
-	}
-	if cfg.Clock == nil {
-		cfg.Clock = clock.NewSystem(clock.SystemOptions{})
-	}
-	if cfg.OnError == nil {
-		cfg.OnError = reportFailure
-	}
-	r := &recorder{cfg: cfg}
+	opts.Dependencies.fillDefaults()
+	r := &recorder{opts: opts}
 	encode, err := r.newEncoder()
 	if err != nil {
 		return nil, err
 	}
 	r.encode = encode
-	return &Logger{opts: WrapOptions{Backend: r}, isStackOmitted: cfg.IsStackOmitted}, nil
+	return &Logger{opts: WrapOptions{Backend: r}, isStackOmitted: opts.OverrideSettings.IsStackOmitted}, nil
+}
+
+func (s Settings) validate() error {
+	if s.Level < LevelTrace || s.Level > LevelDisabled {
+		return fmt.Errorf(invalidLevelFormat, s.Level)
+	}
+	if s.BatchSize < noEvents {
+		return errors.New(invalidBatchSizeMessage)
+	}
+	if s.FlushInterval < noInterval {
+		return errors.New(invalidIntervalMessage)
+	}
+	return nil
+}
+
+func (d *Dependencies) fillDefaults() {
+	if d.Output == nil {
+		d.Output = os.Stderr
+	}
+	if d.Clock == nil {
+		d.Clock = clock.NewSystem(clock.SystemOptions{})
+	}
+	if d.OnError == nil {
+		d.OnError = reportFailure
+	}
 }
 
 func reportFailure(error) {
@@ -104,7 +125,7 @@ func reportFailure(error) {
 }
 
 type recorder struct {
-	cfg    Options
+	opts   Options
 	encode func(Record)
 	mu     sync.Mutex
 	batch  []byte
@@ -112,32 +133,32 @@ type recorder struct {
 	timer  *time.Timer
 }
 
-func (r *recorder) IsEnabled(level Level) bool { return level >= r.cfg.Level }
+func (r *recorder) IsEnabled(level Level) bool { return level >= r.opts.OverrideSettings.Level }
 
 func (r *recorder) Log(level Level, message string, fields ...Field) {
-	record := Record{Time: r.cfg.Clock.Now(), Level: level, Message: message, Fields: fields}
-	if r.cfg.Transform != nil {
+	record := Record{Time: r.opts.Dependencies.Clock.Now(), Level: level, Message: message, Fields: fields}
+	if r.opts.Dependencies.Transform != nil {
 		record.Fields = slices.Clone(fields)
-		record = r.cfg.Transform.Transform(record)
+		record = r.opts.Dependencies.Transform.Transform(record)
 	}
 	r.encode(record)
 }
 
 func (r *recorder) newEncoder() (func(Record), error) {
-	if formatter := r.cfg.Formatter; formatter != nil {
-		if r.cfg.Format != defaultFormat {
+	if formatter := r.opts.Dependencies.Formatter; formatter != nil {
+		if r.opts.OverrideSettings.Format != defaultFormat {
 			return nil, errors.New(conflictingFormatsMessage)
 		}
 		return func(record Record) {
 			line, err := formatter.Format(record)
 			if err != nil {
-				r.cfg.OnError(err)
+				r.opts.Dependencies.OnError(err)
 				return
 			}
 			r.write(line)
 		}, nil
 	}
-	switch r.cfg.Format {
+	switch r.opts.OverrideSettings.Format {
 	case defaultFormat, FormatJSON:
 		return newJSONEncoder(r), nil
 	case FormatText:

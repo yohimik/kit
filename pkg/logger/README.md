@@ -2,13 +2,17 @@
 
 Write structured events to an `io.Writer`. Import `github.com/yohimik/kit/pkg/logger`.
 The zero `logger.Options` writes JSON at info and above to standard error.
-`logger.Config` remains an alias for `logger.Options`.
+Put level, format, stack and batch settings in `OverrideSettings`. Pass the output, clock,
+formatter, transform and error handler through `Dependencies`. The constructor fills missing
+dependencies on its own copy of the options. `logger.Config` remains an alias for `logger.Options`.
 
 ```go
 log, err := logger.New(logger.Options{
-    Level:  logger.LevelDebug,
-    Format: logger.FormatJSON,
-    Output: os.Stdout,
+    OverrideSettings: logger.Settings{
+        Level:  logger.LevelDebug,
+        Format: logger.FormatJSON,
+    },
+    Dependencies: logger.Dependencies{Output: os.Stdout},
 })
 if err != nil {
     return err
@@ -54,7 +58,7 @@ func checkSettings(log *logger.Logger, path string) error {
   JSON and text escape line breaks so each event stays on one line.
 - Only error and fatal events with a non-nil error in the final `error` field get an automatic trace.
   An explicit `stack` field takes precedence. Transforms can remove or replace the trace before formatting.
-  Set `IsStackOmitted: true` to skip automatic traces when source locations are sensitive or errors are frequent.
+  Set `Settings.IsStackOmitted` to true to skip automatic traces when source locations are sensitive or errors are frequent.
 
 **`log.Fatal("cannot start", logger.Err(err))` flushes the logger and exits with status 1.**
 It exits even when logging is disabled. Go skips deferred cleanup. Reserve this shortcut for application entry points.
@@ -68,9 +72,11 @@ Use `FlushInterval` to limit the delay at low traffic. A zero interval leaves th
 
 ```go
 log, err := logger.New(logger.Options{
-    Output:        os.Stdout,
-    BatchSize:     64,
-    FlushInterval: 250 * time.Millisecond,
+    OverrideSettings: logger.Settings{
+        BatchSize:     64,
+        FlushInterval: 250 * time.Millisecond,
+    },
+    Dependencies: logger.Dependencies{Output: os.Stdout},
 })
 if err != nil {
     return err
@@ -111,7 +117,7 @@ logger.GetLogger(ctx).Warn("retrying", logger.Int("attempt", 2))
 
 `FormatJSON` uses zerolog. `FormatText` uses Go's text handler to quote keys and values and keep each event on one line.
 Both reserve `time`, `level` and `message`. Text also reserves `msg`. For repeated keys the last value wins.
-Pass `Clock: source` with a [Kit clock](../clock) for event timestamps. The default is `clock.System`.
+Pass a [Kit clock](../clock) in `Dependencies.Clock` for event timestamps. The default is `clock.System`.
 Each enabled event reads the clock once, before formatting and batching. Children share the same clock.
 Batch deadlines use Go timers, so a frozen mock or cached timestamp cannot delay a flush.
 
@@ -121,7 +127,7 @@ Keep credentials, raw flag values and private error details out of events.
 
 ## Transform or format an event
 
-Set `Options.Transform` to a `Transformx` to edit the event before encoding. The transform receives a shallow copy of all fields,
+Set `Dependencies.Transform` to a `Transformx` to edit the event before encoding. The transform receives a shallow copy of all fields,
 including those inherited from parents. It runs after the level check.
 
 ```go
@@ -137,11 +143,11 @@ func (redactor) Transform(r logger.Record) logger.Record {
 }
 ```
 
-For a custom encoding, leave `Format` empty and supply a `Formatterx`. Its `Format(logger.Record) ([]byte, error)`
+For a custom encoding, leave `Settings.Format` empty and supply a `Formatterx` in `Dependencies.Formatter`. Its `Format(logger.Record) ([]byte, error)`
 method receives the transformed fields in order, including repeated keys. Treat them as read-only.
 Return the complete event with any required line terminator. Returning an error discards the bytes.
 
-`OnError` receives formatter failures, write errors and `io.ErrShortWrite`. The default prints a short diagnostic to standard error
+`Dependencies.OnError` receives formatter failures, write errors and `io.ErrShortWrite`. The default prints a short diagnostic to standard error
 without including the event or the underlying error. Avoid reporting persistent failures through the failing output.
 Hooks must support concurrent calls. A timed flush runs its error hook on the timer goroutine. See the [integration tests](integration_test.go).
 

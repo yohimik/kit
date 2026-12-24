@@ -31,13 +31,13 @@ func TestEndToEndBatchAcrossChildren(t *testing.T) {
 		cfg  logger.Config
 	}{
 		{"JSON", logger.Config{}},
-		{"text", logger.Config{Format: logger.FormatText}},
-		{"custom", logger.Config{Formatter: lineFormat{}, Transform: redactor{}}},
+		{"text", logger.Config{OverrideSettings: logger.Settings{Format: logger.FormatText}}},
+		{"custom", logger.Config{Dependencies: logger.Dependencies{Formatter: lineFormat{}, Transform: redactor{}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var out outputWrites
-			test.cfg.Output = &out
-			test.cfg.BatchSize = 3
+			test.cfg.Dependencies.Output = &out
+			test.cfg.OverrideSettings.BatchSize = 3
 			log := newLogger(t, test.cfg)
 			child := log.With(logger.Str("job", "queue"))
 			child.Info("first")
@@ -70,7 +70,10 @@ func TestEndToEndBatchAcrossChildren(t *testing.T) {
 func TestEndToEndBatchDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out outputWrites
-		log := newLogger(t, logger.Config{Output: &out, BatchSize: 3, FlushInterval: time.Second})
+		log := newLogger(t, logger.Config{
+			OverrideSettings: logger.Settings{BatchSize: 3, FlushInterval: time.Second},
+			Dependencies:     logger.Dependencies{Output: &out},
+		})
 		log.Info("one")
 		time.Sleep(750 * time.Millisecond)
 		log.Info("two")
@@ -105,7 +108,10 @@ func TestEndToEndBatchDeadline(t *testing.T) {
 
 func TestEndToEndBatchByteLimit(t *testing.T) {
 	var out outputWrites
-	log := newLogger(t, logger.Config{Output: &out, BatchSize: 1000000})
+	log := newLogger(t, logger.Config{
+		OverrideSettings: logger.Settings{BatchSize: 1000000},
+		Dependencies:     logger.Dependencies{Output: &out},
+	})
 	log.Info("first")
 	large := strings.Repeat("x", 70<<10)
 	log.Info(large)
@@ -130,7 +136,10 @@ func TestEndToEndBatchByteLimit(t *testing.T) {
 func TestEndToEndBatchFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var failures []error
-		log := newLogger(t, logger.Config{Output: failingWriter{}, BatchSize: 2, FlushInterval: time.Second, OnError: func(err error) { failures = append(failures, err) }})
+		log := newLogger(t, logger.Config{
+			OverrideSettings: logger.Settings{BatchSize: 2, FlushInterval: time.Second},
+			Dependencies:     logger.Dependencies{Output: failingWriter{}, OnError: func(err error) { failures = append(failures, err) }},
+		})
 		log.Info("pending")
 		if err := log.Flush(); !errors.Is(err, io.ErrShortWrite) {
 			t.Fatalf("flush error %v", err)
@@ -156,7 +165,10 @@ func TestEndToEndBatchFailures(t *testing.T) {
 
 func TestEndToEndConcurrentFlush(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out, BatchSize: 7, FlushInterval: time.Millisecond})
+	log := newLogger(t, logger.Config{
+		OverrideSettings: logger.Settings{BatchSize: 7, FlushInterval: time.Millisecond},
+		Dependencies:     logger.Dependencies{Output: &out},
+	})
 	var group sync.WaitGroup
 	const writers = 64
 	for i := range writers {
@@ -184,13 +196,19 @@ func TestEndToEndConcurrentFlush(t *testing.T) {
 }
 
 func TestEndToEndBatchOptions(t *testing.T) {
-	for _, cfg := range []logger.Config{{BatchSize: -1}, {FlushInterval: -time.Second}} {
+	for _, cfg := range []logger.Options{
+		{OverrideSettings: logger.Settings{BatchSize: -1}},
+		{OverrideSettings: logger.Settings{FlushInterval: -time.Second}},
+	} {
 		if log, err := logger.New(cfg); log != nil || err == nil {
 			t.Fatalf("accepted %+v", cfg)
 		}
 	}
 	var out outputWrites
-	log := newLogger(t, logger.Config{BatchSize: 1, Output: &out})
+	log := newLogger(t, logger.Config{
+		OverrideSettings: logger.Settings{BatchSize: 1},
+		Dependencies:     logger.Dependencies{Output: &out},
+	})
 	log.Info("immediate")
 	if out.calls.Load() != 1 {
 		t.Fatal("single event batch delayed output")
@@ -215,7 +233,10 @@ func TestEndToEndBatchEventClock(t *testing.T) {
 		var out outputWrites
 		start := time.Unix(100, 0).UTC()
 		source := clock.NewMock(clock.MockOptions{Start: start})
-		log := newLogger(t, logger.Options{Output: &out, Clock: source, BatchSize: 4, FlushInterval: time.Second})
+		log := newLogger(t, logger.Options{
+			OverrideSettings: logger.Settings{BatchSize: 4, FlushInterval: time.Second},
+			Dependencies:     logger.Dependencies{Output: &out, Clock: source},
+		})
 		child := log.With(logger.Str("job", "queue"))
 		log.Info("first")
 		source.Advance(time.Hour)

@@ -31,7 +31,7 @@ const (
 
 // The sentinels every error of this package can be matched against.
 var (
-	// ErrUnsupportedFormat is what a file no entry of Options.Formats claims
+	// ErrUnsupportedFormat is what a file no entry of Dependencies.Formats claims
 	// returns. The extension decides the format, here as everywhere else.
 	ErrUnsupportedFormat = errors.New(unsupportedFormatErrorMessage)
 

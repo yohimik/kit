@@ -10,7 +10,7 @@ import (
 
 func TestEndToEndCgroupShellUnsupported(t *testing.T) {
 	dir := t.TempDir()
-	var evaluator Conditionx = CgroupShell{Parent: dir}
+	var evaluator Conditionx = CgroupShell{OverrideSettings: CgroupShellSettings{Parent: dir}}
 	if ok, err := evaluator.Evaluate(t.Context(), "echo ran > marker", dir); ok || !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("unsupported isolation returned %t, %v", ok, err)
 	}

@@ -350,10 +350,14 @@ func TestResolveTreeHandsBackTheTreeItParsed(t *testing.T) {
 				t.Fatal(err)
 			}
 			reads := map[string]int{}
-			l := NewLoader(Options{ReadFile: func(path string) ([]byte, error) {
-				reads[path]++
-				return os.ReadFile(path)
-			}})
+			l := NewLoader(Options{
+				Dependencies: Dependencies{
+					ReadFile: func(path string) ([]byte, error) {
+						reads[path]++
+						return os.ReadFile(path)
+					},
+				},
+			})
 			found, err := l.ResolveTree(t.Context(), start, appResolver())
 			if err != nil {
 				t.Fatalf("resolve: %v", err)

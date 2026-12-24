@@ -33,7 +33,7 @@ func TestEndToEndDiscoverWorkspace(t *testing.T) {
 		return []string{name}, nil
 	}
 	rec := newRecorder(LevelTrace)
-	l := NewLoader(Options{Logger: rec})
+	l := NewLoader(Options{Dependencies: Dependencies{Logger: rec}})
 	discover := func(want string) {
 		t.Helper()
 		result, err := l.ResolveTree(t.Context(), leaf, resolver)
@@ -112,13 +112,17 @@ func TestEndToEndDiscoveryFailures(t *testing.T) {
 			}
 			return r.Names, nil
 		}
-		l := NewLoader(Options{ReadFile: func(path string) ([]byte, error) {
-			if stage != "read" {
-				t.Error("read after cancellation")
-			}
-			cancel()
-			return os.ReadFile(path)
-		}})
+		l := NewLoader(Options{
+			Dependencies: Dependencies{
+				ReadFile: func(path string) ([]byte, error) {
+					if stage != "read" {
+						t.Error("read after cancellation")
+					}
+					cancel()
+					return os.ReadFile(path)
+				},
+			},
+		})
 		result, err := l.ResolveTree(ctx, dir, r)
 		cancel()
 		if !errors.Is(err, context.Canceled) || result.Path != "" || result.Tree != nil {
@@ -140,7 +144,7 @@ func TestEndToEndReferenceGraph(t *testing.T) {
 	}})
 	rec := newRecorder(LevelTrace)
 	opts := Default()
-	opts.Logger = rec
+	opts.Dependencies.Logger = rec
 	l := NewLoader(opts)
 	tree, err := l.ReadTree(t.Context(), path)
 	if err != nil {
@@ -208,7 +212,7 @@ func TestEndToEndReferenceFailures(t *testing.T) {
 		if tc.cause == ErrRefDepth {
 			limit = 1
 		}
-		l := NewLoader(Options{MaxRefDepth: limit})
+		l := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: limit}})
 		values, files, err := l.ReadSettings(t.Context(), path, Sources{Flags: Overrides{"name": "fallback"}})
 		if err == nil || values != nil || files != nil {
 			t.Fatalf("%s: partial settings %v from %v, error %v", tc.ref, values, files, err)
@@ -259,8 +263,11 @@ func TestEndToEndBootstrapFromEmptyFile(t *testing.T) {
 	ctx := WithLogger(t.Context(), nil)
 	l := NewLoader(Options{})
 	sources := Sources{
-		Environment: EnvBinding{Prefix: "APP_", Keys: []string{"name", "env.région"}, Environ: []string{"APP_NAME=worker", "APP_ENV_RÉGION=eu"}},
-		Flags:       Overrides{"areas.libs.path": []string{"lib,a", "lib,b"}},
+		Environment: EnvBinding{
+			OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"name", "env.région"}},
+			Dependencies:     EnvBindingDependencies{Environ: []string{"APP_NAME=worker", "APP_ENV_RÉGION=eu"}},
+		},
+		Flags: Overrides{"areas.libs.path": []string{"lib,a", "lib,b"}},
 	}
 	values, files, err := l.ReadSettings(ctx, path, sources)
 	if err != nil || !slices.Equal(files, []string{path}) {
@@ -288,10 +295,13 @@ func TestEndToEndLoadDuration(t *testing.T) {
 	source := clock.NewMock(clock.MockOptions{})
 	rec := newRecorder(LevelDebug)
 	loader := NewLoader(Options{
-		Clock: source, Logger: rec,
-		ReadFile: func(string) ([]byte, error) {
-			source.Advance(125 * time.Millisecond)
-			return []byte("{}"), nil
+		Dependencies: Dependencies{
+			Clock:  source,
+			Logger: rec,
+			ReadFile: func(string) ([]byte, error) {
+				source.Advance(125 * time.Millisecond)
+				return []byte("{}"), nil
+			},
 		},
 	})
 	if _, err := loader.ReadTree(t.Context(), "worker.json"); err != nil {
@@ -302,8 +312,8 @@ func TestEndToEndLoadDuration(t *testing.T) {
 		t.Fatalf("load starting at the zero time: %+v", loaded)
 	}
 	for _, opts := range []Options{Default(), NewLoader(Options{}).Options()} {
-		if _, isSystem := opts.Clock.(clock.System); !isSystem {
-			t.Fatalf("unexpected default clock %T", opts.Clock)
+		if _, isSystem := opts.Dependencies.Clock.(clock.System); !isSystem {
+			t.Fatalf("unexpected default clock %T", opts.Dependencies.Clock)
 		}
 	}
 }

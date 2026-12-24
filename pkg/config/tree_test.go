@@ -96,7 +96,7 @@ func TestSettingsIsTheSameEveryRun(t *testing.T) {
 }
 
 func TestSettingsKeyDelimIsAnOption(t *testing.T) {
-	l := NewLoader(Options{KeyDelim: "/"})
+	l := NewLoader(Options{OverrideSettings: Settings{KeyDelim: "/"}})
 	out := (&Tree{Root: map[string]any{"a/b": "split", "c.d": "kept"}}).Settings(l, nil)
 
 	if want := map[string]any{"b": "split"}; !reflect.DeepEqual(want, out["a"]) {

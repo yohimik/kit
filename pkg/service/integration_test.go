@@ -71,7 +71,10 @@ func TestEndToEndDefaults(t *testing.T) {
 func TestEndToEndSettingsAndLogs(t *testing.T) {
 	var out bytes.Buffer
 	source := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0).UTC()})
-	log, err := logger.New(logger.Config{Output: &out, Level: logger.LevelTrace, Clock: source})
+	log, err := logger.New(logger.Config{
+		OverrideSettings: logger.Settings{Level: logger.LevelTrace},
+		Dependencies:     logger.Dependencies{Output: &out, Clock: source},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +88,7 @@ func TestEndToEndSettingsAndLogs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loader := config.NewLoader(config.Options{Path: path, Flags: overrides})
+	loader := config.NewLoader(config.Options{OverrideSettings: config.Settings{Path: path, Flags: overrides}})
 	pool := new(pubsub.DynamicPool)
 	w := worker{service.NewWithContext(parent, service.Options{
 		OverrideSettings: service.Settings{Name: "queue"},
@@ -140,7 +143,10 @@ func TestEndToEndSettingsAndLogs(t *testing.T) {
 
 func TestEndToEndExplicitLogger(t *testing.T) {
 	var out bytes.Buffer
-	log, err := logger.New(logger.Config{Output: &out, Level: logger.LevelInfo})
+	log, err := logger.New(logger.Config{
+		OverrideSettings: logger.Settings{Level: logger.LevelInfo},
+		Dependencies:     logger.Dependencies{Output: &out},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +280,7 @@ func TestEndToEndBackToBackSignals(t *testing.T) {
 
 func TestEndToEndInheritedConfigLogger(t *testing.T) {
 	var out bytes.Buffer
-	log, err := logger.New(logger.Config{Output: &out})
+	log, err := logger.New(logger.Config{Dependencies: logger.Dependencies{Output: &out}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -20,24 +20,27 @@ const (
 
 // EnvBinding maps an explicit set of configuration keys to environment variables.
 type EnvBinding struct {
-	// Prefix limits matching to a namespace such as APP_. An empty prefix includes all
-	// variables.
+	OverrideSettings EnvBindingSettings
+	Dependencies     EnvBindingDependencies
+}
+
+// EnvBindingSettings defines which environment keys can override settings.
+type EnvBindingSettings struct {
+	// Prefix limits matching to a namespace such as APP_. Empty matches every variable.
 	Prefix string
-
-	// Keys lists the configuration paths that the environment can override.
-	Keys []string
-
-	// Bind maps a prefix and key to a variable name. The default uses EnvVarName.
-	Bind func(prefix, key string) string
-
-	// Environ defaults to os.Environ. An empty non-nil slice disables environment reads.
-	Environ []string
-
-	// Strict rejects unmatched variables within Prefix. Otherwise they produce warnings.
-	Strict bool
-
+	Keys   []string
+	// IsStrict rejects unmatched variables within Prefix. Otherwise they produce warnings.
+	IsStrict bool
 	// KeyDelim must match the loader delimiter and defaults to DefaultKeyDelim.
 	KeyDelim string
+}
+
+// EnvBindingDependencies supplies names and values for a binding.
+type EnvBindingDependencies struct {
+	// Bind maps a prefix and key to a variable name. The default uses EnvVarName.
+	Bind func(prefix, key string) string
+	// Environ defaults to os.Environ. An empty non-nil slice disables environment reads.
+	Environ []string
 }
 
 // EnvVarName preserves the prefix and uppercases the key, replacing delimiters and dashes
@@ -83,13 +86,13 @@ func (b EnvBinding) Overrides(ctx context.Context) (Overrides, error) {
 	if err := contextError(ctx); err != nil {
 		return nil, err
 	}
-	environ := b.Environ
+	environ := b.Dependencies.Environ
 	if environ == nil {
 		environ = os.Environ()
 	}
 
 	var out Overrides
-	isReportingUnmatched := b.Strict || log.Enabled(LevelWarn)
+	isReportingUnmatched := b.OverrideSettings.IsStrict || log.Enabled(LevelWarn)
 	var unmatched []string
 	for _, pair := range environ {
 		name, value, ok := strings.Cut(pair, envAssignmentSeparator)
@@ -98,13 +101,13 @@ func (b EnvBinding) Overrides(ctx context.Context) (Overrides, error) {
 		}
 		key, isBound := keys[name]
 		if !isBound {
-			if isReportingUnmatched && strings.HasPrefix(name, b.Prefix) {
+			if isReportingUnmatched && strings.HasPrefix(name, b.OverrideSettings.Prefix) {
 				unmatched = append(unmatched, name)
 			}
 			continue
 		}
 		if out == nil {
-			out = make(Overrides, len(b.Keys))
+			out = make(Overrides, len(b.OverrideSettings.Keys))
 		}
 		out[key] = value
 		if log.Enabled(LevelTrace) {
@@ -114,9 +117,9 @@ func (b EnvBinding) Overrides(ctx context.Context) (Overrides, error) {
 
 	if len(unmatched) > noEntries {
 		sort.Strings(unmatched)
-		if b.Strict {
+		if b.OverrideSettings.IsStrict {
 			return nil, fmt.Errorf(unmatchedEnvErrorFormat,
-				unmatched[firstIndex], b.Prefix, strings.Join(SortedKeys(keys), diagnosticListSeparator))
+				unmatched[firstIndex], b.OverrideSettings.Prefix, strings.Join(SortedKeys(keys), diagnosticListSeparator))
 		}
 		for _, name := range unmatched {
 			log.Log(LevelWarn, EventEnvUnmatched, Str(variableFieldKey, name))
@@ -126,21 +129,21 @@ func (b EnvBinding) Overrides(ctx context.Context) (Overrides, error) {
 }
 
 func (b EnvBinding) bindKeys(ctx context.Context) (map[string]string, error) {
-	delim := b.KeyDelim
+	delim := b.OverrideSettings.KeyDelim
 	if delim == emptyDelimiter {
 		delim = DefaultKeyDelim
 	}
-	bind := b.Bind
+	bind := b.Dependencies.Bind
 	if bind == nil {
 		bind = func(prefix, key string) string { return EnvVarName(prefix, key, delim) }
 	}
 
-	keys := make(map[string]string, len(b.Keys))
-	for _, key := range b.Keys {
+	keys := make(map[string]string, len(b.OverrideSettings.Keys))
+	for _, key := range b.OverrideSettings.Keys {
 		if err := contextError(ctx); err != nil {
 			return nil, err
 		}
-		name := bind(b.Prefix, key)
+		name := bind(b.OverrideSettings.Prefix, key)
 		if prev, isDuplicate := keys[name]; isDuplicate {
 			return nil, fmt.Errorf(duplicateEnvBindingErrorFormat, prev, key, name)
 		}

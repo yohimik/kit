@@ -15,13 +15,16 @@ import (
 func TestEndToEndFatal(t *testing.T) {
 	const modeKey = "KIT_LOGGER_FATAL_TEST"
 	if mode := os.Getenv(modeKey); mode != "" {
-		cfg := logger.Config{Output: os.Stdout, BatchSize: 8}
+		cfg := logger.Config{
+			OverrideSettings: logger.Settings{BatchSize: 8},
+			Dependencies:     logger.Dependencies{Output: os.Stdout},
+		}
 		switch mode {
 		case "disabled":
-			cfg.Level = logger.LevelDisabled
+			cfg.OverrideSettings.Level = logger.LevelDisabled
 		case "failure":
-			cfg.Output = failingWriter{errors.New("private output details")}
-			cfg.OnError = func(error) { fmt.Fprintln(os.Stdout, "failed to flush") }
+			cfg.Dependencies.Output = failingWriter{errors.New("private output details")}
+			cfg.Dependencies.OnError = func(error) { fmt.Fprintln(os.Stdout, "failed to flush") }
 		}
 		log := newLogger(t, cfg)
 		log.Info("pending")
@@ -77,7 +80,7 @@ func captureFailure(err error) error {
 
 func TestEndToEndErrorStack(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out})
+	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out}})
 	cause := errors.New("unavailable")
 	fields := []logger.Field{logger.Err(cause), logger.Str("untouched", "spare capacity")}
 	log.Error("failed", fields[:1]...)
@@ -101,7 +104,7 @@ func TestEndToEndErrorStack(t *testing.T) {
 
 func TestEndToEndStackOverrides(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out})
+	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out}})
 	cause := logger.Err(errors.New("failed"))
 	var missing *os.PathError
 	if logger.WithStack(nil) != nil || logger.WithStack(missing) != nil {
@@ -112,7 +115,10 @@ func TestEndToEndStackOverrides(t *testing.T) {
 	log.Error("nil", logger.Err(missing))
 	log.With(cause).Error("removed", logger.Err(nil))
 	log.With(cause).Error("masked", logger.Str("error", "redacted"))
-	quiet := newLogger(t, logger.Config{Output: &out, IsStackOmitted: true})
+	quiet := newLogger(t, logger.Config{
+		OverrideSettings: logger.Settings{IsStackOmitted: true},
+		Dependencies:     logger.Dependencies{Output: &out},
+	})
 	quiet.With(logger.Str("job", "queue")).Error("quiet", logger.Err(captureFailure(errors.New("failed"))))
 	log.Error("override", logger.Str("stack", "custom"), cause)
 	events := readEvents(t, &out)
@@ -128,7 +134,10 @@ func TestEndToEndStackOverrides(t *testing.T) {
 
 func TestEndToEndTextStack(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Format: logger.FormatText, Output: &out})
+	log := newLogger(t, logger.Config{
+		OverrideSettings: logger.Settings{Format: logger.FormatText},
+		Dependencies:     logger.Dependencies{Output: &out},
+	})
 	log.Log(logger.LevelFatal, "stopping", logger.Err(errors.New("read\nfailed")))
 	if strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), "level=fatal") ||
 		!strings.Contains(out.String(), `error="read\nfailed"`) || !strings.Contains(out.String(), ".TestEndToEndTextStack stack_test.go:") {
@@ -148,7 +157,7 @@ func TestEndToEndWrappedBackendStack(t *testing.T) {
 
 func TestEndToEndWrappedNilErrorStack(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out})
+	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out}})
 	var missing *os.PathError
 	wrapped := fmt.Errorf("open: %w", missing)
 	log.Error("failed", logger.Err(wrapped))
@@ -174,7 +183,10 @@ func (e *cyclicFailure) Unwrap() error {
 
 func TestEndToEndBoundedStackLookup(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out, Level: logger.LevelFatal})
+	log := newLogger(t, logger.Config{
+		OverrideSettings: logger.Settings{Level: logger.LevelFatal},
+		Dependencies:     logger.Dependencies{Output: &out},
+	})
 	failure := &cyclicFailure{}
 	log.Error("filtered", logger.Err(failure))
 	if failure.calls != 0 {
@@ -201,7 +213,7 @@ func (stackRedactor) Transform(record logger.Record) logger.Record {
 
 func TestEndToEndStackRedaction(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out, Transform: stackRedactor{}})
+	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out, Transform: stackRedactor{}}})
 	log.Error("failed", logger.Err(errors.New("failed")))
 	events := readEvents(t, &out)
 	if len(events) != 1 || events[0]["stack"] != "hidden" {

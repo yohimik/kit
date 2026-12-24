@@ -94,7 +94,7 @@ func (s *Service) reportLoadFailure(cause error, reason string) error {
 		}
 		// Startup must still report invalid batch or format options.
 		var fallback LogSettings
-		if s.opts.Dependencies.LogFormatter == nil && cfg.Format == logger.FormatText {
+		if s.opts.Dependencies.Log.Formatter == nil && cfg.Format == logger.FormatText {
 			fallback.Format = logger.FormatText
 		}
 		base, err := s.opts.Dependencies.newLogger(fallback)
@@ -103,7 +103,7 @@ func (s *Service) reportLoadFailure(cause error, reason string) error {
 		}
 		log = base.With(logger.Str(serviceKey, s.Name()))
 	}
-	log.Error(loadFailedEvent, logger.Str(pathKey, s.Config().Options().Path), logger.Str(reasonKey, reason))
+	log.Error(loadFailedEvent, logger.Str(pathKey, s.Config().Options().OverrideSettings.Path), logger.Str(reasonKey, reason))
 	return errors.Join(cause, log.Flush())
 }
 

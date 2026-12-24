@@ -40,8 +40,11 @@ retries: 1,3
 	}
 	loader := config.NewLoader(config.Options{})
 	values, _, err := loader.ReadSettings(t.Context(), "app.yaml", config.Sources{
-		Environment: config.EnvBinding{Prefix: "APP_", Keys: []string{"ports.HTTP"}, Environ: []string{"APP_PORTS_HTTP=8080"}},
-		Flags:       config.Overrides{"enabled.cache": false},
+		Environment: config.EnvBinding{
+			OverrideSettings: config.EnvBindingSettings{Prefix: "APP_", Keys: []string{"ports.HTTP"}},
+			Dependencies:     config.EnvBindingDependencies{Environ: []string{"APP_PORTS_HTTP=8080"}},
+		},
+		Flags: config.Overrides{"enabled.cache": false},
 	})
 	if err != nil {
 		t.Fatal(err)

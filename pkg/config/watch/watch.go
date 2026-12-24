@@ -26,15 +26,25 @@ const (
 	filesFieldKey              = "files"
 	watchDirectoryErrorFormat  = "watch: cannot monitor directory %q: %w"
 	removeDirectoryErrorFormat = "watch: cannot stop monitoring directory %q: %w"
-	missingLoaderErrorMessage  = "watch: Options.Load is required"
+	missingLoaderErrorMessage  = "watch: Options.Dependencies.Load is required"
 )
 
-// Options configures a Watcher. Callbacks run serially and must not call Close.
+// Options configures a Watcher.
 type Options[T any] struct {
-	// Load reports the complete set of files, including references.
-	Load func(ctx context.Context) (T, []string, error)
+	OverrideSettings Settings
+	Dependencies     Dependencies[T]
+}
+
+// Settings controls how file events are coalesced.
+type Settings struct {
 	// Debounce defaults to DefaultDebounce. Negative durations reload immediately.
 	Debounce time.Duration
+}
+
+// Dependencies supplies the loader and hooks. Callbacks run serially and must not call Close.
+type Dependencies[T any] struct {
+	// Load reports the complete set of files, including references.
+	Load func(ctx context.Context) (T, []string, error)
 	// OnUpdate runs after a successful reload.
 	OnUpdate func(value T)
 	// OnError reports a failed reload or watch. The last good value remains available.
@@ -70,20 +80,20 @@ type Watcher[T any] struct {
 // Start loads synchronously and returns an error if any required directory
 // cannot be watched. Reloads run until ctx is canceled or Close is called.
 func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
-	if opts.Load == nil {
+	if opts.Dependencies.Load == nil {
 		return nil, errors.New(missingLoaderErrorMessage)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if opts.Logger == nil {
-		opts.Logger = config.GetLogger(ctx)
+	if opts.Dependencies.Logger == nil {
+		opts.Dependencies.Logger = config.GetLogger(ctx)
 	}
-	if opts.Debounce == unsetDuration {
-		opts.Debounce = DefaultDebounce
+	if opts.OverrideSettings.Debounce == unsetDuration {
+		opts.OverrideSettings.Debounce = DefaultDebounce
 	}
 
-	value, files, err := opts.Load(ctx)
+	value, files, err := opts.Dependencies.Load(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -112,13 +122,13 @@ func Start[T any](ctx context.Context, opts Options[T]) (*Watcher[T], error) {
 			return nil, errors.Join(err, fs.Close())
 		}
 	}
-	if opts.Logger.Enabled(config.LevelInfo) {
-		opts.Logger.Log(config.LevelInfo, config.EventWatchStarted,
+	if opts.Dependencies.Logger.Enabled(config.LevelInfo) {
+		opts.Dependencies.Logger.Log(config.LevelInfo, config.EventWatchStarted,
 			config.Str(pathFieldKey, first(files)), config.Num(filesFieldKey, len(files)))
 	}
 	if fs == nil {
 		// A fileless load has no source of reload events.
-		w.opts = Options[T]{Logger: opts.Logger}
+		w.opts = Options[T]{Dependencies: Dependencies[T]{Logger: opts.Dependencies.Logger}}
 		context.AfterFunc(ctx, w.finish)
 		return w, nil
 	}
@@ -156,10 +166,10 @@ func (w *Watcher[T]) Done() <-chan struct{} { return w.done }
 
 func (w *Watcher[T]) finish() {
 	w.cancel()
-	if w.opts.Logger.Enabled(config.LevelDebug) {
-		w.opts.Logger.Log(config.LevelDebug, config.EventWatchStopped, config.Str(pathFieldKey, first(w.Files())))
+	if w.opts.Dependencies.Logger.Enabled(config.LevelDebug) {
+		w.opts.Dependencies.Logger.Log(config.LevelDebug, config.EventWatchStopped, config.Str(pathFieldKey, first(w.Files())))
 	}
-	w.opts.Logger = nil
+	w.opts.Dependencies.Logger = nil
 	close(w.done)
 }
 
@@ -180,11 +190,11 @@ func (w *Watcher[T]) run(ctx context.Context) {
 			if !w.isWatched(event.Name) {
 				continue
 			}
-			if w.opts.Debounce < unsetDuration {
+			if w.opts.OverrideSettings.Debounce < unsetDuration {
 				w.reload(ctx)
 				continue
 			}
-			timer.Reset(w.opts.Debounce)
+			timer.Reset(w.opts.OverrideSettings.Debounce)
 		case err, ok := <-w.fs.Errors:
 			if !ok {
 				return
@@ -199,7 +209,7 @@ func (w *Watcher[T]) run(ctx context.Context) {
 func (w *Watcher[T]) stopWatching(ctx context.Context) {
 	w.closeErr = errors.Join(w.closeErr, w.fs.Close())
 	// The value can outlive the worker. Release captures held by callbacks.
-	w.opts = Options[T]{Logger: w.opts.Logger}
+	w.opts = Options[T]{Dependencies: Dependencies[T]{Logger: w.opts.Dependencies.Logger}}
 	if len(w.trackedFiles) == noFiles {
 		// A reload can drop the last file. Retire both workers and keep
 		// the same lifetime as a watcher that started without files.
@@ -213,7 +223,7 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	value, files, err := w.opts.Load(ctx)
+	value, files, err := w.opts.Dependencies.Load(ctx)
 	if canceled := ctx.Err(); canceled != nil {
 		if err != nil && !isCancellationOnly(err, canceled) {
 			w.closeErr = err
@@ -224,21 +234,21 @@ func (w *Watcher[T]) reload(ctx context.Context) {
 		err = w.retarget(value, files)
 	}
 	if err != nil {
-		if w.opts.Logger.Enabled(config.LevelWarn) {
-			w.opts.Logger.Log(config.LevelWarn, config.EventWatchReloadFailed,
+		if w.opts.Dependencies.Logger.Enabled(config.LevelWarn) {
+			w.opts.Dependencies.Logger.Log(config.LevelWarn, config.EventWatchReloadFailed,
 				config.Str(pathFieldKey, first(w.Files())), config.Err(err))
 		}
-		if w.opts.OnError != nil {
-			w.opts.OnError(err)
+		if w.opts.Dependencies.OnError != nil {
+			w.opts.Dependencies.OnError(err)
 		}
 		return
 	}
-	if w.opts.Logger.Enabled(config.LevelInfo) {
-		w.opts.Logger.Log(config.LevelInfo, config.EventWatchReloaded,
+	if w.opts.Dependencies.Logger.Enabled(config.LevelInfo) {
+		w.opts.Dependencies.Logger.Log(config.LevelInfo, config.EventWatchReloaded,
 			config.Str(pathFieldKey, first(files)), config.Num(filesFieldKey, len(files)))
 	}
-	if w.opts.OnUpdate != nil {
-		w.opts.OnUpdate(value)
+	if w.opts.Dependencies.OnUpdate != nil {
+		w.opts.Dependencies.OnUpdate(value)
 	}
 }
 
@@ -313,11 +323,11 @@ func (w *Watcher[T]) removeWatches(dirs []string) error {
 }
 
 func (w *Watcher[T]) reportWatchError(err error) {
-	if w.opts.Logger.Enabled(config.LevelError) {
-		w.opts.Logger.Log(config.LevelError, config.EventWatchFailed, config.Err(err))
+	if w.opts.Dependencies.Logger.Enabled(config.LevelError) {
+		w.opts.Dependencies.Logger.Log(config.LevelError, config.EventWatchFailed, config.Err(err))
 	}
-	if w.opts.OnError != nil {
-		w.opts.OnError(err)
+	if w.opts.Dependencies.OnError != nil {
+		w.opts.Dependencies.OnError(err)
 	}
 }
 

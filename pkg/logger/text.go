@@ -19,7 +19,7 @@ func newTextEncoder(out *recorder) func(Record) {
 			}
 		})
 		if err := handler.Handle(context.Background(), entry); err != nil {
-			out.cfg.OnError(err)
+			out.opts.Dependencies.OnError(err)
 		}
 	}
 }

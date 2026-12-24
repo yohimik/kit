@@ -174,7 +174,7 @@ func TestEndToEndEditGoesWhereTheKeyIsWritten(t *testing.T) {
 
 func TestEndToEndZeroLoader(t *testing.T) {
 	var loader Loader
-	if opts := loader.Options(); opts.ReadFile == nil || opts.KeyDelim != DefaultKeyDelim {
+	if opts := loader.Options(); opts.Dependencies.ReadFile == nil || opts.OverrideSettings.KeyDelim != DefaultKeyDelim {
 		t.Fatal("zero loader did not initialize the reader and key delimiter")
 	}
 	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: `{"server.port":80}`})
@@ -190,7 +190,7 @@ func TestEndToEndZeroLoader(t *testing.T) {
 
 func TestEndToEndInvalidParser(t *testing.T) {
 	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.cfg", body: "{}"})
-	loader := NewLoader(Options{Formats: map[string]Unmarshal{".cfg": nil}})
+	loader := NewLoader(Options{Dependencies: Dependencies{Formats: map[string]Unmarshal{".cfg": nil}}})
 	if _, err := loader.ReadTree(t.Context(), path); !errors.Is(err, ErrUnsupportedFormat) {
 		t.Fatalf("nil parser returned %v", err)
 	}

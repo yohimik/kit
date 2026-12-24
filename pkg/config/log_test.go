@@ -70,7 +70,7 @@ func TestEventsOfALoad(t *testing.T) {
 		body: `{"flow": {"$ref": "./flow.json", "publish": ["p"]}}`})
 
 	rec := newRecorder(LevelTrace)
-	l := NewLoader(Options{Logger: rec})
+	l := NewLoader(Options{Dependencies: Dependencies{Logger: rec}})
 	if _, err := l.ReadTree(t.Context(), path); err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestQuietLevelsBuildNothing(t *testing.T) {
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"flow": {"$ref": "./flow.json"}}`})
 
 	rec := newRecorder(LevelInfo)
-	if _, err := NewLoader(Options{Logger: rec}).ReadTree(t.Context(), path); err != nil {
+	if _, err := NewLoader(Options{Dependencies: Dependencies{Logger: rec}}).ReadTree(t.Context(), path); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if got := rec.events(); len(got) != 0 {
@@ -127,7 +127,7 @@ func TestEventsOfAnAscent(t *testing.T) {
 	writeFile(t, fileFixture{dir: sub, name: "app.json", body: `{"hooks": [{"url": "u"}]}`})
 
 	rec := newRecorder(LevelTrace)
-	l := NewLoader(Options{Logger: rec})
+	l := NewLoader(Options{Dependencies: Dependencies{Logger: rec}})
 	if _, _, err := l.Resolve(t.Context(), sub, appResolver()); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestEventsOfAnAscent(t *testing.T) {
 
 func TestEventsOfADecodeAndAnEdit(t *testing.T) {
 	rec := newRecorder(LevelTrace)
-	l := NewLoader(Options{Logger: rec})
+	l := NewLoader(Options{Dependencies: Dependencies{Logger: rec}})
 
 	var cfg appConfig
 	if err := l.Decode(t.Context(), map[string]any{"name": "n"}, "", appFields(&cfg)); err != nil {
@@ -194,13 +194,13 @@ func TestOverridesAppliedIsTheLoadersOwnEvent(t *testing.T) {
 	rec := newRecorder(LevelTrace)
 	tree := &Tree{Root: map[string]any{"name": "app"}}
 
-	tree.Settings(NewLoader(Options{Logger: rec}), Overrides{"logLevel": "warn"})
+	tree.Settings(NewLoader(Options{Dependencies: Dependencies{Logger: rec}}), Overrides{"logLevel": "warn"})
 	if applied, ok := rec.first(EventOverridesApplied); !ok || applied.fields["count"].Number() != 1 {
 		t.Errorf("overrides.applied = %#v", applied.fields)
 	}
 
 	quiet := newRecorder(LevelTrace)
-	tree.Settings(NewLoader(Options{Logger: quiet}), nil)
+	tree.Settings(NewLoader(Options{Dependencies: Dependencies{Logger: quiet}}), nil)
 	if quiet.isRecorded(EventOverridesApplied) {
 		t.Error("no overrides is not an event")
 	}
@@ -219,7 +219,7 @@ func TestTheContextCarriesTheLogger(t *testing.T) {
 
 	own := newRecorder(LevelTrace)
 	other := newRecorder(LevelTrace)
-	if _, err := NewLoader(Options{Logger: own}).ReadTree(WithLogger(t.Context(), other), path); err != nil {
+	if _, err := NewLoader(Options{Dependencies: Dependencies{Logger: own}}).ReadTree(WithLogger(t.Context(), other), path); err != nil {
 		t.Fatalf("read: %v", err)
 	}
 	if !own.isRecorded(EventTreeLoaded) || other.isRecorded(EventTreeLoaded) {

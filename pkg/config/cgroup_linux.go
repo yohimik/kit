@@ -35,12 +35,12 @@ const (
 // Evaluate uses Shell's exit codes and stops the entire cgroup before returning.
 // It requires clone3 with CLONE_INTO_CGROUP and a writable cgroup.kill.
 func (s CgroupShell) Evaluate(ctx context.Context, script, dir string) (bool, error) {
-	ctx, cmd, cancel := s.Shell.prepare(ctx, script, dir)
+	ctx, cmd, cancel := s.Dependencies.Shell.prepare(ctx, script, dir)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return referenceAbsent, err
 	}
-	path, err := createShellCgroup(s.Parent)
+	path, err := createShellCgroup(s.OverrideSettings.Parent)
 	if err != nil {
 		return referenceAbsent, err
 	}
@@ -108,9 +108,9 @@ type cgroupCleanup struct {
 }
 
 func (s CgroupShell) removeGroup(path string) error {
-	source := s.Clock
+	source := s.Dependencies.Clock
 	if source == nil {
-		source = defaultLoader.opts.Clock
+		source = defaultLoader.opts.Dependencies.Clock
 	}
 	// The command's context may already be canceled. Bound all retries even
 	// when the supplied clock is frozen or moves backwards.

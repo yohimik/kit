@@ -61,7 +61,7 @@ logLevel: info
 		if tc.isSet {
 			env = append(env, "KIT_STAGE="+tc.value)
 		}
-		var loader Loaderx = NewLoader(Options{Condition: Shell{Env: env}})
+		var loader Loaderx = NewLoader(Options{Dependencies: Dependencies{Condition: Shell{Env: env}}})
 		tree, err := loader.ReadTree(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)
@@ -94,7 +94,10 @@ func TestEndToEndConditionalRefListAndEdit(t *testing.T) {
 		calls = append(calls, script)
 		return script == "choose", nil
 	})
-	loader := NewLoader(Options{RefKey: "$include", Condition: evaluate})
+	loader := NewLoader(Options{
+		OverrideSettings: Settings{RefKey: "$include"},
+		Dependencies:     Dependencies{Condition: evaluate},
+	})
 	tree, err := loader.ReadTree(t.Context(), path)
 	if err != nil || tree.Root["name"] != "chosen" || !slices.Equal(tree.Files, []string{path, base, chosen}) {
 		t.Fatalf("unexpected selection %v, %v", tree, err)
@@ -117,10 +120,14 @@ func TestEndToEndConditionalRefListAndEdit(t *testing.T) {
 }
 
 func TestEndToEndInvalidConditionalRefs(t *testing.T) {
-	loader := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
-		t.Fatal("invalid selector ran a command")
-		return false, nil
-	})})
+	loader := NewLoader(Options{
+		Dependencies: Dependencies{
+			Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+				t.Fatal("invalid selector ran a command")
+				return false, nil
+			}),
+		},
+	})
 	dir := t.TempDir()
 	for _, raw := range []string{
 		`{}`,
@@ -154,10 +161,13 @@ func TestEndToEndConditionFailures(t *testing.T) {
 		want error
 	}{
 		{Options{}, ErrRefTarget},
-		{Options{Condition: ConditionFunc(nil)}, ErrRefTarget},
-		{Options{Condition: match, MaxRefDepth: -1}, ErrRefDepth},
-		{Options{Condition: match}, ErrRefCycle},
-		{Options{Condition: miss}, ErrRefTarget},
+		{Options{Dependencies: Dependencies{Condition: ConditionFunc(nil)}}, ErrRefTarget},
+		{Options{
+			OverrideSettings: Settings{MaxRefDepth: -1},
+			Dependencies:     Dependencies{Condition: match},
+		}, ErrRefDepth},
+		{Options{Dependencies: Dependencies{Condition: match}}, ErrRefCycle},
+		{Options{Dependencies: Dependencies{Condition: miss}}, ErrRefTarget},
 	} {
 		l := NewLoader(tc.opts)
 		if tree, err := l.ReadTree(nil, path); tree != nil || !errors.Is(err, tc.want) {
@@ -169,7 +179,11 @@ func TestEndToEndConditionFailures(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { cancel(); return true, nil })})
+	l := NewLoader(Options{
+		Dependencies: Dependencies{
+			Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { cancel(); return true, nil }),
+		},
+	})
 	if _, err := l.ReadTree(ctx, path); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled selection: %v", err)
 	}
@@ -190,7 +204,7 @@ func TestEndToEndShellErrors(t *testing.T) {
 		{"while :; do :; done", Shell{Timeout: 50 * time.Millisecond}, context.DeadlineExceeded},
 	} {
 		path := writeFile(t, fileFixture{dir: dir, name: "root.json", body: `{"$ref":{"if":"` + tc.script + `","then":"fallback.json","else":"fallback.json"}}`})
-		l := NewLoader(Options{Condition: tc.shell})
+		l := NewLoader(Options{Dependencies: Dependencies{Condition: tc.shell}})
 		tree, err := l.ReadTree(t.Context(), path)
 		if tree != nil || !errors.Is(err, tc.cause) || strings.Contains(err.Error(), "secret") {
 			t.Fatalf("unexpected script failure: %v, %v", tree, err)
@@ -200,12 +214,15 @@ func TestEndToEndShellErrors(t *testing.T) {
 
 type testOptions struct{}
 
-func (testOptions) Options() Options { return Options{KeyDelim: "/"} }
+func (testOptions) Options() Options { return Options{OverrideSettings: Settings{KeyDelim: "/"}} }
 
 func TestEndToEndLayeredSettings(t *testing.T) {
 	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: `{"enabled":true,"Name":"file","server":{"port":80,"host":"file"},"tags":["file"]}`})
 	var loader SettingsReaderx = NewLoader(Options{})
-	env := EnvBinding{Prefix: "APP_", Keys: []string{"name", "server.port", "server.host", "enabled"}, Environ: []string{"APP_NAME=env", "APP_SERVER_PORT=81", "APP_ENABLED=false"}}
+	env := EnvBinding{
+		OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"name", "server.port", "server.host", "enabled"}},
+		Dependencies:     EnvBindingDependencies{Environ: []string{"APP_NAME=env", "APP_SERVER_PORT=81", "APP_ENABLED=false"}},
+	}
 	flags := Overrides{"Name": "", "server.port": 0, "tags": []string{}}
 	for _, tc := range []struct {
 		path    string
@@ -237,7 +254,7 @@ func (b cancelBinding) Overrides(context.Context) (Overrides, error) {
 }
 
 func TestEndToEndLayerFailures(t *testing.T) {
-	loader := NewLoader(Options{Logger: Nop()})
+	loader := NewLoader(Options{Dependencies: Dependencies{Logger: Nop()}})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	for _, tc := range []struct {
@@ -246,7 +263,10 @@ func TestEndToEndLayerFailures(t *testing.T) {
 		cause error
 	}{
 		{"missing-file.json", nil, os.ErrNotExist},
-		{"", EnvBinding{Strict: true, Environ: []string{"UNBOUND=secret"}}, nil},
+		{"", EnvBinding{
+			OverrideSettings: EnvBindingSettings{IsStrict: true},
+			Dependencies:     EnvBindingDependencies{Environ: []string{"UNBOUND=secret"}},
+		}, nil},
 		{"", cancelBinding{cancel}, context.Canceled},
 		{"", nil, context.Canceled},
 	} {
@@ -271,7 +291,7 @@ func TestEndToEndTrustedShellDiscovery(t *testing.T) {
       then: missing.json
 `})
 	target := writeFile(t, fileFixture{dir: dir, name: "live.json", body: `{"name":"old"}`})
-	l := NewLoader(Options{Condition: Shell{}})
+	l := NewLoader(Options{Dependencies: Dependencies{Condition: Shell{}}})
 	found, err := l.ResolveTree(t.Context(), dir, Resolver{Names: []string{"app.yaml"}})
 	if err != nil || found.Tree == nil || found.Tree.Root["name"] != "old" || !slices.Equal(found.Tree.Files, []string{path, target}) {
 		t.Fatalf("discovery returned %+v, %v", found, err)
@@ -296,7 +316,7 @@ func TestEndToEndShellCancellation(t *testing.T) {
 	requireShell(t)
 	dir := t.TempDir()
 	path := writeFile(t, fileFixture{dir: dir, name: "root.json", body: `{"$ref":[{"if":"echo ready > started; while :; do :; done","then":"missing.json"}]}`})
-	loader := NewLoader(Options{Condition: Shell{}})
+	loader := NewLoader(Options{Dependencies: Dependencies{Condition: Shell{}}})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	finished := make(chan error, 1)
@@ -326,10 +346,15 @@ func TestEndToEndScriptDepthLimit(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"$ref":"next.json"}`})
 	writeFile(t, fileFixture{dir: dir, name: "next.json", body: `{"$ref":{"if":"forbidden","then":"never.json"}}`})
-	l := NewLoader(Options{MaxRefDepth: 1, Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
-		t.Fatal("condition ran beyond the reference depth limit")
-		return false, nil
-	})})
+	l := NewLoader(Options{
+		OverrideSettings: Settings{MaxRefDepth: 1},
+		Dependencies: Dependencies{
+			Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+				t.Fatal("condition ran beyond the reference depth limit")
+				return false, nil
+			}),
+		},
+	})
 	if _, err := l.ReadTree(t.Context(), path); !errors.Is(err, ErrRefDepth) {
 		t.Fatalf("read: %v", err)
 	}
@@ -343,10 +368,14 @@ func TestEndToEndRepeatedConditionField(t *testing.T) {
 	path := writeFile(t, fileFixture{dir: dir, name: "root.json", body: `{"db":{"$ref":{"if":"first","i\u0066":"second","then":"live.json"}}}`})
 	writeFile(t, fileFixture{dir: dir, name: "live.json", body: `{"port":80}`})
 	calls := 0
-	l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
-		calls++
-		return true, nil
-	})})
+	l := NewLoader(Options{
+		Dependencies: Dependencies{
+			Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+				calls++
+				return true, nil
+			}),
+		},
+	})
 	if tree, err := l.ReadTree(t.Context(), path); !errors.Is(err, ErrFoldCollision) || tree != nil || calls != 0 {
 		t.Errorf("read returned %v, %v after %d calls", tree, err, calls)
 	}
@@ -371,10 +400,14 @@ func TestEndToEndJSONConditionChecks(t *testing.T) {
 	} {
 		path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: tc.body})
 		calls := 0
-		l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
-			calls++
-			return true, nil
-		})})
+		l := NewLoader(Options{
+			Dependencies: Dependencies{
+				Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+					calls++
+					return true, nil
+				}),
+			},
+		})
 		tree, err := l.ReadTree(t.Context(), path)
 		if tc.duplicate {
 			if tree != nil || !errors.Is(err, ErrFoldCollision) || calls != 0 {
@@ -394,10 +427,14 @@ func TestEndToEndConditionCleanupErrorOnCancel(t *testing.T) {
 	cleanupErr := errors.New("condition cleanup failed")
 	for _, failure := range []error{cleanupErr, errors.Join(context.Canceled, cleanupErr)} {
 		ctx, cancel := context.WithCancel(t.Context())
-		l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
-			cancel()
-			return false, failure
-		})})
+		l := NewLoader(Options{
+			Dependencies: Dependencies{
+				Condition: ConditionFunc(func(context.Context, string, string) (bool, error) {
+					cancel()
+					return false, failure
+				}),
+			},
+		})
 		tree, err := l.ReadTree(ctx, path)
 		cancel()
 		if tree != nil || !errors.Is(err, context.Canceled) || !errors.Is(err, cleanupErr) {

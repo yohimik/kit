@@ -16,17 +16,18 @@ func TestEndToEndConfiguredSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.json")
 	flags := config.Overrides{"enabled": false, "queues": []string{"fast"}}
 	var loader config.Loaderx = config.NewLoader(config.Options{
-		Path: path,
-		Environment: config.NewEnvBinding(config.EnvBindingOptions{
-			Prefix: "WORKER_", Keys: []string{"name", "enabled"},
-		}),
-		Flags: flags,
+		OverrideSettings: config.Settings{Path: path, Flags: flags},
+		Dependencies: config.Dependencies{
+			Environment: config.NewEnvBinding(config.EnvBindingOptions{
+				OverrideSettings: config.EnvBindingSettings{Prefix: "WORKER_", Keys: []string{"name", "enabled"}},
+			}),
+		},
 	})
 	flags["enabled"] = true
 	flags["queues"].([]string)[0] = "changed"
 	opts := loader.Options()
-	opts.Flags["queues"].([]string)[0] = "edited"
-	delete(opts.Flags, "enabled")
+	opts.OverrideSettings.Flags["queues"].([]string)[0] = "edited"
+	delete(opts.OverrideSettings.Flags, "enabled")
 
 	for _, name := range []string{"first", "second"} {
 		t.Setenv("WORKER_NAME", name)
@@ -54,8 +55,7 @@ func TestEndToEndConfiguredSettings(t *testing.T) {
 
 func TestEndToEndConfiguredSettingsErrors(t *testing.T) {
 	loader := config.NewLoader(config.Options{
-		Path:  filepath.Join(t.TempDir(), "missing.json"),
-		Flags: config.Overrides{"name": "partial"},
+		OverrideSettings: config.Settings{Path: filepath.Join(t.TempDir(), "missing.json"), Flags: config.Overrides{"name": "partial"}},
 	})
 	if tree, err := loader.LoadSettings(t.Context()); !errors.Is(err, fs.ErrNotExist) || tree != nil {
 		t.Fatalf("missing file: %+v, %v", tree, err)
@@ -70,11 +70,11 @@ func TestEndToEndConfiguredSettingsErrors(t *testing.T) {
 func TestEndToEndEmptyConfiguredSettings(t *testing.T) {
 	for _, loader := range []*config.Loader{nil, {}, config.NewLoader(config.Options{})} {
 		tree, err := loader.LoadSettings(t.Context())
-		if err != nil || tree.Root == nil || len(tree.Root) != 0 || tree.Files != nil || loader.Options().Flags != nil {
+		if err != nil || tree.Root == nil || len(tree.Root) != 0 || tree.Files != nil || loader.Options().OverrideSettings.Flags != nil {
 			t.Fatalf("empty settings: %+v, %v", tree, err)
 		}
 	}
-	if config.NewLoader(config.Options{Flags: config.Overrides{}}).Options().Flags == nil {
+	if config.NewLoader(config.Options{OverrideSettings: config.Settings{Flags: config.Overrides{}}}).Options().OverrideSettings.Flags == nil {
 		t.Fatal("explicitly empty flags became nil")
 	}
 }

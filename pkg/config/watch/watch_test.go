@@ -117,7 +117,7 @@ func TestStartLoadsOnceAndReportsItsFiles(t *testing.T) {
 	path := filepath.Join(dir, "app.json")
 	writeFile(t, path, `{"name": "first"}`)
 
-	w := start(t.Context(), t, Options[appConfig]{Load: loader(path)})
+	w := start(t.Context(), t, Options[appConfig]{Dependencies: Dependencies[appConfig]{Load: loader(path)}})
 	if got := w.Value().Name; got != "first" {
 		t.Errorf("value = %q", got)
 	}
@@ -125,7 +125,9 @@ func TestStartLoadsOnceAndReportsItsFiles(t *testing.T) {
 		t.Errorf("files = %#v", files)
 	}
 
-	_, err := Start(t.Context(), Options[appConfig]{Load: loader(filepath.Join(dir, "absent.json"))})
+	_, err := Start(t.Context(), Options[appConfig]{
+		Dependencies: Dependencies[appConfig]{Load: loader(filepath.Join(dir, "absent.json"))},
+	})
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("err = %v, want the load's own failure", err)
 	}
@@ -138,7 +140,8 @@ func TestReloadOnWrite(t *testing.T) {
 	seen := newUpdates()
 
 	w := start(t.Context(), t, Options[appConfig]{
-		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on,
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies:     Dependencies[appConfig]{Load: loader(path), OnUpdate: seen.on},
 	})
 	writeFile(t, path, `{"name": "second"}`)
 
@@ -157,7 +160,8 @@ func TestReloadOnAnAtomicReplace(t *testing.T) {
 	seen := newUpdates()
 
 	start(t.Context(), t, Options[appConfig]{
-		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on,
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies:     Dependencies[appConfig]{Load: loader(path), OnUpdate: seen.on},
 	})
 	replaceFile(t, path, `{"name": "replaced"}`)
 
@@ -175,7 +179,8 @@ func TestReloadOnARefTarget(t *testing.T) {
 	seen := newUpdates()
 
 	w := start(t.Context(), t, Options[appConfig]{
-		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on,
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies:     Dependencies[appConfig]{Load: loader(path), OnUpdate: seen.on},
 	})
 	if len(w.Files()) != 2 {
 		t.Fatalf("files = %#v", w.Files())
@@ -198,7 +203,8 @@ func TestWatchSetFollowsTheFiles(t *testing.T) {
 	seen := newUpdates()
 
 	w := start(t.Context(), t, Options[appConfig]{
-		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on,
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies:     Dependencies[appConfig]{Load: loader(path), OnUpdate: seen.on},
 	})
 	writeFile(t, path, `{"name": {"$ref": "./new/name.json"}}`)
 	if got := seen.next(t).Name; got != "from-new" {
@@ -223,12 +229,14 @@ func TestDebounceCoalesces(t *testing.T) {
 	inner := loader(path)
 	seen := newUpdates()
 	start(t.Context(), t, Options[appConfig]{
-		Load: func(ctx context.Context) (appConfig, []string, error) {
-			loads.Add(1)
-			return inner(ctx)
+		OverrideSettings: Settings{Debounce: coalescingWindow},
+		Dependencies: Dependencies[appConfig]{
+			Load: func(ctx context.Context) (appConfig, []string, error) {
+				loads.Add(1)
+				return inner(ctx)
+			},
+			OnUpdate: seen.on,
 		},
-		Debounce: coalescingWindow,
-		OnUpdate: seen.on,
 	})
 
 	for i := 0; i < 20; i++ {
@@ -253,9 +261,8 @@ func TestReloadFailureKeepsTheLastGoodValue(t *testing.T) {
 
 	failures := make(chan error, 4)
 	w := start(t.Context(), t, Options[appConfig]{
-		Load:     loader(path),
-		Debounce: testDebounce,
-		OnError:  func(err error) { failures <- err },
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies:     Dependencies[appConfig]{Load: loader(path), OnError: func(err error) { failures <- err }},
 	})
 	writeFile(t, path, "{not json")
 
@@ -278,7 +285,7 @@ func TestCloseIsIdempotentAndTakesTheGoroutine(t *testing.T) {
 	writeFile(t, path, `{"name": "first"}`)
 
 	before := runtime.NumGoroutine()
-	w, err := Start(t.Context(), Options[appConfig]{Load: loader(path)})
+	w, err := Start(t.Context(), Options[appConfig]{Dependencies: Dependencies[appConfig]{Load: loader(path)}})
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -310,7 +317,7 @@ func TestCancellingTheContextStopsTheWatcher(t *testing.T) {
 
 	before := runtime.NumGoroutine()
 	ctx, cancel := context.WithCancel(t.Context())
-	w, err := Start(ctx, Options[appConfig]{Load: loader(path)})
+	w, err := Start(ctx, Options[appConfig]{Dependencies: Dependencies[appConfig]{Load: loader(path)}})
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -354,7 +361,8 @@ func TestEventsOfAWatch(t *testing.T) {
 	rec := &recorder{}
 	seen := newUpdates()
 	w := start(t.Context(), t, Options[appConfig]{
-		Load: loader(path), Debounce: testDebounce, OnUpdate: seen.on, Logger: rec,
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies:     Dependencies[appConfig]{Load: loader(path), OnUpdate: seen.on, Logger: rec},
 	})
 	if !rec.isRecorded(config.EventWatchStarted) {
 		t.Errorf("events = %v", rec.events())
@@ -408,7 +416,8 @@ func TestNegativeDebounceReloadsAtOnce(t *testing.T) {
 	seen := newUpdates()
 
 	start(t.Context(), t, Options[appConfig]{
-		Load: loader(path), Debounce: -1, OnUpdate: seen.on,
+		OverrideSettings: Settings{Debounce: -1},
+		Dependencies:     Dependencies[appConfig]{Load: loader(path), OnUpdate: seen.on},
 	})
 	writeFile(t, path, `{"name": "second"}`)
 
@@ -426,7 +435,9 @@ func TestFirstNamesNothingWhenThereIsNothing(t *testing.T) {
 		t.Errorf("first(nil) = %q", got)
 	}
 	w := start(t.Context(), t, Options[appConfig]{
-		Load: func(context.Context) (appConfig, []string, error) { return appConfig{Name: "n"}, nil, nil },
+		Dependencies: Dependencies[appConfig]{
+			Load: func(context.Context) (appConfig, []string, error) { return appConfig{Name: "n"}, nil, nil },
+		},
 	})
 	if got := w.Value().Name; got != "n" {
 		t.Errorf("value = %q", got)
@@ -449,16 +460,18 @@ func TestEndToEndCloseCancelsBlockedReload(t *testing.T) {
 	started := make(chan struct{})
 	isFirstLoad := true
 	w := start(ctx, t, Options[appConfig]{
-		Load: func(ctx context.Context) (appConfig, []string, error) {
-			if isFirstLoad {
-				isFirstLoad = false
-				return loader(path)(ctx)
-			}
-			close(started)
-			<-ctx.Done()
-			return appConfig{}, nil, ctx.Err()
+		Dependencies: Dependencies[appConfig]{
+			Load: func(ctx context.Context) (appConfig, []string, error) {
+				if isFirstLoad {
+					isFirstLoad = false
+					return loader(path)(ctx)
+				}
+				close(started)
+				<-ctx.Done()
+				return appConfig{}, nil, ctx.Err()
+			},
+			OnError: func(err error) { t.Errorf("shutdown triggered OnError: %v", err) },
 		},
-		OnError: func(err error) { t.Errorf("shutdown triggered OnError: %v", err) },
 	})
 	defer cancel()
 	replaceFile(t, path, "name: changed")
@@ -485,8 +498,10 @@ func TestEndToEndCloseCancelsBlockedReload(t *testing.T) {
 func TestEndToEndMissingWatchDirectory(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing", "app.json")
 	w, err := Start(t.Context(), Options[appConfig]{
-		Load: func(context.Context) (appConfig, []string, error) {
-			return appConfig{}, []string{missing}, nil
+		Dependencies: Dependencies[appConfig]{
+			Load: func(context.Context) (appConfig, []string, error) {
+				return appConfig{}, []string{missing}, nil
+			},
 		},
 	})
 	if w != nil {
@@ -513,15 +528,19 @@ func TestEndToEndRetargetFailureKeepsLastWatch(t *testing.T) {
 	load := loader(path)
 	rec := &recorder{}
 	w := start(t.Context(), t, Options[appConfig]{
-		Load: func(ctx context.Context) (appConfig, []string, error) {
-			value, files, err := load(ctx)
-			if value.Name == "broken" {
-				return value, []string{added, missing}, nil
-			}
-			return value, files, err
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies: Dependencies[appConfig]{
+			Load: func(ctx context.Context) (appConfig, []string, error) {
+				value, files, err := load(ctx)
+				if value.Name == "broken" {
+					return value, []string{added, missing}, nil
+				}
+				return value, files, err
+			},
+			OnUpdate: seen.on,
+			OnError:  func(err error) { failures <- err },
+			Logger:   rec,
 		},
-		OnUpdate: seen.on, OnError: func(err error) { failures <- err },
-		Debounce: testDebounce, Logger: rec,
 	})
 	replaceFile(t, path, `{"name":"broken"}`)
 	select {
@@ -551,10 +570,14 @@ func TestEndToEndRetargetFailureKeepsLastWatch(t *testing.T) {
 func TestStartCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	opts := Options[appConfig]{Load: func(context.Context) (appConfig, []string, error) {
-		cancel()
-		return appConfig{}, nil, nil
-	}}
+	opts := Options[appConfig]{
+		Dependencies: Dependencies[appConfig]{
+			Load: func(context.Context) (appConfig, []string, error) {
+				cancel()
+				return appConfig{}, nil, nil
+			},
+		},
+	}
 	for range 2 {
 		if w, err := Start(ctx, opts); w != nil || !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled start returned %v, %v", w, err)
@@ -569,8 +592,13 @@ func TestEndToEndWatchErrorRecovery(t *testing.T) {
 	failures := make(chan error, updateBufferSize)
 	seen := newUpdates()
 	w := start(t.Context(), t, Options[appConfig]{
-		Load: loader(path), OnUpdate: seen.on, Debounce: testDebounce, Logger: rec,
-		OnError: func(err error) { failures <- err },
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies: Dependencies[appConfig]{
+			Load:     loader(path),
+			OnUpdate: seen.on,
+			Logger:   rec,
+			OnError:  func(err error) { failures <- err },
+		},
 	})
 	failure := errors.New("watch backend lost events")
 	select {
@@ -598,16 +626,18 @@ func TestEndToEndFilelessWatcher(t *testing.T) {
 	var loader config.SettingsReaderx = config.NewLoader(config.Options{})
 	rec := &recorder{}
 	w, err := Start(ctx, Options[map[string]any]{
-		Logger: rec,
-		Load: func(ctx context.Context) (map[string]any, []string, error) {
-			return loader.ReadSettings(ctx, "", config.Sources{Flags: config.Overrides{"name": "from-flag"}})
+		Dependencies: Dependencies[map[string]any]{
+			Logger: rec,
+			Load: func(ctx context.Context) (map[string]any, []string, error) {
+				return loader.ReadSettings(ctx, "", config.Sources{Flags: config.Overrides{"name": "from-flag"}})
+			},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var source Watcherx[map[string]any] = w
-	if w.fs != nil || w.opts.Load != nil || source.Value()["name"] != "from-flag" || len(source.Files()) != 0 {
+	if w.fs != nil || w.opts.Dependencies.Load != nil || source.Value()["name"] != "from-flag" || len(source.Files()) != 0 {
 		t.Fatal("fileless load created a filesystem watcher or lost the flag")
 	}
 	cancel()
@@ -635,20 +665,28 @@ func TestEndToEndWatchConditionalRef(t *testing.T) {
 	writeFile(t, second, `{"name":"second"}`)
 	var stage atomic.Value
 	stage.Store("a")
-	loader := config.NewLoader(config.Options{Condition: config.ConditionFunc(func(_ context.Context, script, dir string) (bool, error) { return stage.Load().(string) == script, nil })})
+	loader := config.NewLoader(config.Options{
+		Dependencies: config.Dependencies{
+			Condition: config.ConditionFunc(func(_ context.Context, script, dir string) (bool, error) { return stage.Load().(string) == script, nil }),
+		},
+	})
 	seen := newUpdates()
 	failures := make(chan error, updateBufferSize)
 	w := start(t.Context(), t, Options[appConfig]{
-		Load: func(ctx context.Context) (appConfig, []string, error) {
-			values, files, err := loader.ReadSettings(ctx, path, config.Sources{})
-			if err != nil {
-				return appConfig{}, nil, err
-			}
-			var cfg appConfig
-			err = config.DecodeObject(values, "", appFields(&cfg))
-			return cfg, files, err
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies: Dependencies[appConfig]{
+			Load: func(ctx context.Context) (appConfig, []string, error) {
+				values, files, err := loader.ReadSettings(ctx, path, config.Sources{})
+				if err != nil {
+					return appConfig{}, nil, err
+				}
+				var cfg appConfig
+				err = config.DecodeObject(values, "", appFields(&cfg))
+				return cfg, files, err
+			},
+			OnUpdate: seen.on,
+			OnError:  func(err error) { failures <- err },
 		},
-		OnUpdate: seen.on, OnError: func(err error) { failures <- err }, Debounce: testDebounce,
 	})
 	if w.Value().Name != "first" || len(w.Files()) != 2 || w.Files()[1] != first {
 		t.Fatalf("initial selection %v", w.Files())
@@ -673,7 +711,7 @@ func TestEndToEndWatchConditionalRef(t *testing.T) {
 func TestEndToEndClosedWatchBackend(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.json")
 	writeFile(t, path, `{"name":"last"}`)
-	w := start(t.Context(), t, Options[appConfig]{Load: loader(path)})
+	w := start(t.Context(), t, Options[appConfig]{Dependencies: Dependencies[appConfig]{Load: loader(path)}})
 	if err := w.fs.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -694,9 +732,11 @@ func TestEndToEndCanceledReloadSkipsSource(t *testing.T) {
 	defer cancel()
 	var loads atomic.Int32
 	w := start(ctx, t, Options[appConfig]{
-		Load: func(ctx context.Context) (appConfig, []string, error) {
-			loads.Add(1)
-			return loader(path)(ctx)
+		Dependencies: Dependencies[appConfig]{
+			Load: func(ctx context.Context) (appConfig, []string, error) {
+				loads.Add(1)
+				return loader(path)(ctx)
+			},
 		},
 	})
 	cancel()
@@ -717,13 +757,16 @@ func TestEndToEndReloadWithoutFilesReleasesWorkers(t *testing.T) {
 	before := runtime.NumGoroutine()
 	seen := newUpdates()
 	w := start(t.Context(), t, Options[appConfig]{
-		Debounce: testDebounce, OnUpdate: seen.on,
-		Load: func(context.Context) (appConfig, []string, error) {
-			data, err := os.ReadFile(path)
-			if string(data) == "initial" {
-				return appConfig{Name: "initial"}, []string{path}, err
-			}
-			return appConfig{Name: "flags"}, nil, err
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies: Dependencies[appConfig]{
+			OnUpdate: seen.on,
+			Load: func(context.Context) (appConfig, []string, error) {
+				data, err := os.ReadFile(path)
+				if string(data) == "initial" {
+					return appConfig{Name: "initial"}, []string{path}, err
+				}
+				return appConfig{Name: "flags"}, nil, err
+			},
 		},
 	})
 	replaceFile(t, path, "fileless")
@@ -736,7 +779,7 @@ func TestEndToEndReloadWithoutFilesReleasesWorkers(t *testing.T) {
 		t.Fatal("fileless watcher closed before cancellation")
 	default:
 	}
-	if err := w.Close(); err != nil || w.Value().Name != "flags" || w.opts.Load != nil || w.opts.OnUpdate != nil {
+	if err := w.Close(); err != nil || w.Value().Name != "flags" || w.opts.Dependencies.Load != nil || w.opts.Dependencies.OnUpdate != nil {
 		t.Fatalf("close lost the last value: %+v, %v", w.Value(), err)
 	}
 }
@@ -758,18 +801,26 @@ func TestEndToEndWatchStartupFailures(t *testing.T) {
 		}
 	}
 	check(ctx, Options[appConfig]{}, nil)
-	check(ctx, Options[appConfig]{Load: loader(path)}, nil)
+	check(ctx, Options[appConfig]{Dependencies: Dependencies[appConfig]{Load: loader(path)}}, nil)
 
 	writeFile(t, path, "name: ok")
-	check(ctx, Options[appConfig]{Load: func(ctx context.Context) (appConfig, []string, error) {
-		value, files, err := loader(path)(ctx)
-		cancel()
-		return value, files, err
-	}}, context.Canceled)
-	check(ctx, Options[appConfig]{Load: func(context.Context) (appConfig, []string, error) {
-		t.Fatal("canceled watcher started a load")
-		return appConfig{}, nil, nil
-	}}, context.Canceled)
+	check(ctx, Options[appConfig]{
+		Dependencies: Dependencies[appConfig]{
+			Load: func(ctx context.Context) (appConfig, []string, error) {
+				value, files, err := loader(path)(ctx)
+				cancel()
+				return value, files, err
+			},
+		},
+	}, context.Canceled)
+	check(ctx, Options[appConfig]{
+		Dependencies: Dependencies[appConfig]{
+			Load: func(context.Context) (appConfig, []string, error) {
+				t.Fatal("canceled watcher started a load")
+				return appConfig{}, nil, nil
+			},
+		},
+	}, context.Canceled)
 }
 
 func TestEndToEndImmediateWatchSwitch(t *testing.T) {
@@ -784,7 +835,8 @@ func TestEndToEndImmediateWatchSwitch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	w := start(ctx, t, Options[appConfig]{
-		Debounce: -1, Load: loader(path), OnUpdate: seen.on, Logger: &recorder{},
+		OverrideSettings: Settings{Debounce: -1},
+		Dependencies:     Dependencies[appConfig]{Load: loader(path), OnUpdate: seen.on, Logger: &recorder{}},
 	})
 	writeFile(t, filepath.Join(dir, "unrelated.json"), "{}")
 	replaceFile(t, path, `{"name":{"$ref":"new/name.json"}}`)
@@ -821,22 +873,28 @@ func TestEndToEndCloseDuringConditionCleanup(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "app.json")
 			writeFile(t, path, `{"name":"initial"}`)
 			started := make(chan struct{})
-			l := config.NewLoader(config.Options{Condition: config.ConditionFunc(func(ctx context.Context, script, dir string) (bool, error) {
-				close(started)
-				<-ctx.Done()
-				if tc.extra != nil {
-					return false, errors.Join(ctx.Err(), tc.extra)
-				}
-				return false, ctx.Err()
-			})})
+			l := config.NewLoader(config.Options{
+				Dependencies: config.Dependencies{
+					Condition: config.ConditionFunc(func(ctx context.Context, script, dir string) (bool, error) {
+						close(started)
+						<-ctx.Done()
+						if tc.extra != nil {
+							return false, errors.Join(ctx.Err(), tc.extra)
+						}
+						return false, ctx.Err()
+					}),
+				},
+			})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			w, err := Start(ctx, Options[map[string]any]{
-				Load: func(ctx context.Context) (map[string]any, []string, error) {
-					return l.ReadSettings(ctx, path, config.Sources{})
+				OverrideSettings: Settings{Debounce: testDebounce},
+				Dependencies: Dependencies[map[string]any]{
+					Load: func(ctx context.Context) (map[string]any, []string, error) {
+						return l.ReadSettings(ctx, path, config.Sources{})
+					},
+					OnError: func(err error) { t.Errorf("shutdown triggered OnError: %v", err) },
 				},
-				Debounce: testDebounce,
-				OnError:  func(err error) { t.Errorf("shutdown triggered OnError: %v", err) },
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -878,18 +936,21 @@ func TestEndToEndWatchOptionDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.json")
 	writeFile(t, path, `{"name":"worker"}`)
 	rec := &recorder{}
-	opts := Options[appConfig]{Load: loader(path)}
+	opts := Options[appConfig]{Dependencies: Dependencies[appConfig]{Load: loader(path)}}
 	w, err := Start(config.WithLogger(t.Context(), rec), opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.opts.Logger != rec || w.opts.Debounce != DefaultDebounce || opts.Logger != nil || opts.Debounce != 0 {
-		t.Error("watcher did not default a private copy of its options")
+	if w.opts.Dependencies.Logger != rec || w.opts.OverrideSettings.Debounce != DefaultDebounce {
+		t.Error("watcher did not apply the context logger and default debounce")
+	}
+	if opts.Dependencies.Logger != nil || opts.OverrideSettings.Debounce != 0 {
+		t.Error("watcher modified caller options")
 	}
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !rec.isRecorded(config.EventWatchStopped) || w.opts.Logger != nil || w.opts.Load != nil {
+	if !rec.isRecorded(config.EventWatchStopped) || w.opts.Dependencies.Logger != nil || w.opts.Dependencies.Load != nil {
 		t.Fatal("watcher lost shutdown logging or retained its dependencies")
 	}
 }

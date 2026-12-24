@@ -84,11 +84,14 @@ func unmarshalTOML(content []byte) (any, error) {
 
 // Options configures a Loader. The zero value selects the defaults.
 type Options struct {
+	OverrideSettings Settings
+	Dependencies     Dependencies
+}
+
+// Settings selects a document, its key conventions and explicit overrides.
+type Settings struct {
 	// Path selects the file for LoadSettings. Leave it empty to skip the file.
 	Path string
-
-	// Environment supplies overrides after the file on each LoadSettings call.
-	Environment EnvBindingx
 
 	// Flags holds explicitly parsed overrides, applied last by LoadSettings.
 	Flags Overrides
@@ -101,6 +104,12 @@ type Options struct {
 
 	// KeyDelim separates nested settings keys. Diagnostic paths always use DefaultKeyDelim.
 	KeyDelim string
+}
+
+// Dependencies supplies configuration sources, parsers and diagnostics.
+type Dependencies struct {
+	// Environment supplies overrides after the file on each LoadSettings call.
+	Environment EnvBindingx
 
 	// ReadFile supplies input to the loader and defaults to os.ReadFile.
 	ReadFile func(path string) ([]byte, error)
@@ -127,20 +136,20 @@ func Default() Options {
 }
 
 func (o Options) withDefaults() Options {
-	if o.RefKey == emptyKey {
-		o.RefKey = DefaultRefKey
+	if o.OverrideSettings.RefKey == emptyKey {
+		o.OverrideSettings.RefKey = DefaultRefKey
 	}
-	if o.MaxRefDepth == unsetRefDepth {
-		o.MaxRefDepth = DefaultMaxRefDepth
+	if o.OverrideSettings.MaxRefDepth == unsetRefDepth {
+		o.OverrideSettings.MaxRefDepth = DefaultMaxRefDepth
 	}
-	if o.KeyDelim == emptyDelimiter {
-		o.KeyDelim = DefaultKeyDelim
+	if o.OverrideSettings.KeyDelim == emptyDelimiter {
+		o.OverrideSettings.KeyDelim = DefaultKeyDelim
 	}
-	if o.Clock == nil {
-		o.Clock = clock.NewSystem(clock.SystemOptions{})
+	if o.Dependencies.Clock == nil {
+		o.Dependencies.Clock = clock.NewSystem(clock.SystemOptions{})
 	}
-	if o.ReadFile == nil {
-		o.ReadFile = os.ReadFile
+	if o.Dependencies.ReadFile == nil {
+		o.Dependencies.ReadFile = os.ReadFile
 	}
 	return o
 }
@@ -155,18 +164,18 @@ type Loader struct {
 
 // NewLoader applies defaults to opts. Keep the supplied parser table immutable during use.
 func NewLoader(opts Options) *Loader {
-	opts.Flags = opts.Flags.clone()
+	opts.OverrideSettings.Flags = opts.OverrideSettings.Flags.clone()
 	opts = opts.withDefaults()
-	opts.Condition = bindConditionClock(opts.Condition, opts.Clock)
+	opts.Dependencies.Condition = bindConditionClock(opts.Dependencies.Condition, opts.Dependencies.Clock)
 	return &Loader{opts: opts}
 }
 
 // Options returns the effective options, including defaults.
 func (l *Loader) Options() Options {
 	o := l.loader().opts
-	o.Flags = o.Flags.clone()
-	if o.Formats == nil {
-		o.Formats = DefaultFormats()
+	o.OverrideSettings.Flags = o.OverrideSettings.Flags.clone()
+	if o.Dependencies.Formats == nil {
+		o.Dependencies.Formats = DefaultFormats()
 	}
 	return o
 }
@@ -174,7 +183,7 @@ func (l *Loader) Options() Options {
 // loader returns l, or a default one when l is nil, so that every entry point
 // takes a nil Loader as "the defaults" rather than panicking on it.
 func (l *Loader) loader() *Loader {
-	if l == nil || l.opts.ReadFile == nil {
+	if l == nil || l.opts.Dependencies.ReadFile == nil {
 		return defaultLoader
 	}
 	return l

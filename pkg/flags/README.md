@@ -66,8 +66,10 @@ func load(ctx context.Context, path string, args []string, dst *Options) error {
     loader := config.NewLoader(config.Options{})
     values, _, err := loader.ReadSettings(ctx, path, config.Sources{
         Environment: config.EnvBinding{
-            Prefix: "APP_",
-            Keys:   []string{"logLevel", "concurrency"},
+            OverrideSettings: config.EnvBindingSettings{
+                Prefix: "APP_",
+                Keys:   []string{"logLevel", "concurrency"},
+            },
         },
         Flags: cli,
     })

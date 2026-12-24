@@ -64,7 +64,7 @@ func TestReadTreeFallbackFormatClaimsTheRest(t *testing.T) {
 	cause := errors.New(unsupportedInputErrorMessage)
 	formats := DefaultFormats()
 	formats[""] = func([]byte) (any, error) { return nil, cause }
-	l := NewLoader(Options{Formats: formats})
+	l := NewLoader(Options{Dependencies: Dependencies{Formats: formats}})
 
 	_, err := l.ReadTree(t.Context(), writeFile(t, fileFixture{dir: dir, name: "app.ini", body: "x = 1\n"}))
 	if !errors.Is(err, cause) {
@@ -86,14 +86,18 @@ func TestReadTreeReadFileIsTheOneDoor(t *testing.T) {
 		"/virtual/flow.json": `{"build": ["one"]}`,
 	}
 	var read []string
-	l := NewLoader(Options{ReadFile: func(path string) ([]byte, error) {
-		read = append(read, path)
-		body, ok := files[filepath.ToSlash(path)]
-		if !ok {
-			return nil, os.ErrNotExist
-		}
-		return []byte(body), nil
-	}})
+	l := NewLoader(Options{
+		Dependencies: Dependencies{
+			ReadFile: func(path string) ([]byte, error) {
+				read = append(read, path)
+				body, ok := files[filepath.ToSlash(path)]
+				if !ok {
+					return nil, os.ErrNotExist
+				}
+				return []byte(body), nil
+			},
+		},
+	})
 
 	tree, err := l.ReadTree(t.Context(), "/virtual/app.json")
 	if err != nil {
@@ -524,7 +528,7 @@ func TestRefCycles(t *testing.T) {
 		// paths on the chain are equal and the chain check can never fire. The
 		// depth cap is what this case is for; it is lowered here because the
 		// operating system refuses a path of many symlinks first.
-		_, err := NewLoader(Options{MaxRefDepth: 4}).ReadTree(t.Context(), path)
+		_, err := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: 4}}).ReadTree(t.Context(), path)
 		if !errors.Is(err, ErrRefDepth) {
 			t.Fatalf("err = %v, want ErrRefDepth", err)
 		}
@@ -571,11 +575,11 @@ func TestRefDepthIsConfigurable(t *testing.T) {
 	writeFile(t, fileFixture{dir: dir, name: "one.json", body: `{"build": ["one"]}`})
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"flow": {"$ref": "./one.json"}}`})
 
-	l := NewLoader(Options{MaxRefDepth: -1})
+	l := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: -1}})
 	if _, err := l.ReadTree(t.Context(), path); !errors.Is(err, ErrRefDepth) {
 		t.Fatalf("err = %v, want ErrRefDepth", err)
 	}
-	if _, err := NewLoader(Options{MaxRefDepth: 1}).ReadTree(t.Context(), path); err != nil {
+	if _, err := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: 1}}).ReadTree(t.Context(), path); err != nil {
 		t.Fatalf("one hop within a cap of one: %v", err)
 	}
 }
@@ -584,7 +588,7 @@ func TestRefKeyIsConfigurable(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, fileFixture{dir: dir, name: "one.json", body: `{"build": ["one"]}`})
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"flow": {"$include": "./one.json"}}`})
-	l := NewLoader(Options{RefKey: "$include"})
+	l := NewLoader(Options{OverrideSettings: Settings{RefKey: "$include"}})
 
 	tree, err := l.ReadTree(t.Context(), path)
 	if err != nil {
@@ -910,7 +914,12 @@ func TestCustomParserKeepsItsOwnTree(t *testing.T) {
 	root := map[string]any{"list": list}
 	formats := DefaultFormats()
 	formats[".custom"] = func([]byte) (any, error) { return root, nil }
-	l := NewLoader(Options{Formats: formats, ReadFile: func(string) ([]byte, error) { return []byte(`{"name":"loaded"}`), nil }})
+	l := NewLoader(Options{
+		Dependencies: Dependencies{
+			Formats:  formats,
+			ReadFile: func(string) ([]byte, error) { return []byte(`{"name":"loaded"}`), nil },
+		},
+	})
 	tree, err := l.ReadTree(t.Context(), "app.custom")
 	if err != nil {
 		t.Fatal(err)

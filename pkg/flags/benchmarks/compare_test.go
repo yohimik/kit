@@ -128,8 +128,8 @@ func TestExplicitFlagsOverrideEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	env, err := (config.EnvBinding{
-		Prefix: "APP_", Keys: []string{"logLevel", "logging.format"},
-		Environ: []string{"APP_LOGLEVEL=warn", "APP_LOGGING_FORMAT=json"},
+		OverrideSettings: config.EnvBindingSettings{Prefix: "APP_", Keys: []string{"logLevel", "logging.format"}},
+		Dependencies:     config.EnvBindingDependencies{Environ: []string{"APP_LOGLEVEL=warn", "APP_LOGGING_FORMAT=json"}},
 	}).Overrides(t.Context())
 	if err != nil {
 		t.Fatal(err)

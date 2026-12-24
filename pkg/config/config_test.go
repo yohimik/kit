@@ -9,15 +9,15 @@ import (
 
 func TestOptionsZeroValuesAreTheDefaults(t *testing.T) {
 	got := NewLoader(Options{}).Options()
-	if got.RefKey != DefaultRefKey || got.MaxRefDepth != DefaultMaxRefDepth ||
-		got.KeyDelim != DefaultKeyDelim {
+	if got.OverrideSettings.RefKey != DefaultRefKey || got.OverrideSettings.MaxRefDepth != DefaultMaxRefDepth ||
+		got.OverrideSettings.KeyDelim != DefaultKeyDelim {
 		t.Errorf("options = %#v", got)
 	}
-	if got.ReadFile == nil || len(got.Formats) != 4 {
+	if got.Dependencies.ReadFile == nil || len(got.Dependencies.Formats) != 4 {
 		t.Errorf("options = %#v", got)
 	}
 	for _, ext := range []string{".json", ".yaml", ".yml", ".toml"} {
-		if got.Formats[ext] == nil {
+		if got.Dependencies.Formats[ext] == nil {
 			t.Errorf("no parser for %s", ext)
 		}
 	}
@@ -26,8 +26,8 @@ func TestOptionsZeroValuesAreTheDefaults(t *testing.T) {
 func TestDefaultIsTheSameConfiguration(t *testing.T) {
 	zero := NewLoader(Options{}).Options()
 	full := NewLoader(Default()).Options()
-	if zero.RefKey != full.RefKey || zero.MaxRefDepth != full.MaxRefDepth ||
-		zero.KeyDelim != full.KeyDelim || len(zero.Formats) != len(full.Formats) {
+	if zero.OverrideSettings.RefKey != full.OverrideSettings.RefKey || zero.OverrideSettings.MaxRefDepth != full.OverrideSettings.MaxRefDepth ||
+		zero.OverrideSettings.KeyDelim != full.OverrideSettings.KeyDelim || len(zero.Dependencies.Formats) != len(full.Dependencies.Formats) {
 		t.Errorf("Default() = %#v, want the same as Options{}: %#v", full, zero)
 	}
 }
@@ -41,19 +41,19 @@ func TestDefaultFormatsIsAFreshCopy(t *testing.T) {
 }
 
 func TestNewLoaderCopiesTheOptions(t *testing.T) {
-	opts := Options{RefKey: "$include"}
+	opts := Options{OverrideSettings: Settings{RefKey: "$include"}}
 	l := NewLoader(opts)
-	opts.RefKey = "$other"
-	if got := l.Options().RefKey; got != "$include" {
+	opts.OverrideSettings.RefKey = "$other"
+	if got := l.Options().OverrideSettings.RefKey; got != "$include" {
 		t.Errorf("refKey = %q", got)
 	}
 }
 
 func TestNegativeRefDepthIsAnAnswer(t *testing.T) {
-	if got := NewLoader(Options{MaxRefDepth: -1}).Options().MaxRefDepth; got != -1 {
+	if got := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: -1}}).Options().OverrideSettings.MaxRefDepth; got != -1 {
 		t.Errorf("maxRefDepth = %d", got)
 	}
-	if got := NewLoader(Options{MaxRefDepth: 0}).Options().MaxRefDepth; got != DefaultMaxRefDepth {
+	if got := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: 0}}).Options().OverrideSettings.MaxRefDepth; got != DefaultMaxRefDepth {
 		t.Errorf("maxRefDepth = %d, want the default", got)
 	}
 }
@@ -127,8 +127,8 @@ func TestUnmarshalersReturnTheDocument(t *testing.T) {
 
 func TestNilLoaderOptionsUseDefaults(t *testing.T) {
 	var loader *Loader
-	options := loader.Options()
-	if options.RefKey != DefaultRefKey || options.KeyDelim != DefaultKeyDelim || options.MaxRefDepth != DefaultMaxRefDepth {
-		t.Errorf("unexpected loader defaults: %+v", options)
+	settings := loader.Options().OverrideSettings
+	if settings.RefKey != DefaultRefKey || settings.KeyDelim != DefaultKeyDelim || settings.MaxRefDepth != DefaultMaxRefDepth {
+		t.Errorf("unexpected loader defaults: %+v", settings)
 	}
 }

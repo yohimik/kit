@@ -20,7 +20,10 @@ func BenchmarkErrorStack(b *testing.B) {
 		{"Captured", logger.WithStack(cause), false},
 	} {
 		b.Run(test.name, func(b *testing.B) {
-			log := newLogger(b, logger.Config{Output: io.Discard, IsStackOmitted: test.isStackOmitted})
+			log := newLogger(b, logger.Config{
+				OverrideSettings: logger.Settings{IsStackOmitted: test.isStackOmitted},
+				Dependencies:     logger.Dependencies{Output: io.Discard},
+			})
 			fields := []logger.Field{logger.Err(test.err)}
 			b.ReportAllocs()
 			for b.Loop() {
@@ -33,7 +36,10 @@ func BenchmarkErrorStack(b *testing.B) {
 func BenchmarkLog(b *testing.B) {
 	for _, format := range []logger.Format{logger.FormatJSON, logger.FormatText} {
 		b.Run(string(format), func(b *testing.B) {
-			log := newLogger(b, logger.Config{Output: io.Discard, Format: format}).With(logger.Str("service", "api"))
+			log := newLogger(b, logger.Config{
+				OverrideSettings: logger.Settings{Format: format},
+				Dependencies:     logger.Dependencies{Output: io.Discard},
+			}).With(logger.Str("service", "api"))
 			fields := []logger.Field{logger.Int("status", 200), logger.Bool("cached", true)}
 			b.ReportAllocs()
 			for b.Loop() {
@@ -44,7 +50,7 @@ func BenchmarkLog(b *testing.B) {
 }
 
 func BenchmarkDisabled(b *testing.B) {
-	log := newLogger(b, logger.Config{Output: io.Discard})
+	log := newLogger(b, logger.Config{Dependencies: logger.Dependencies{Output: io.Discard}})
 	b.ReportAllocs()
 	for b.Loop() {
 		log.Debug("disabled")
@@ -59,7 +65,10 @@ func BenchmarkBatch(b *testing.B) {
 		{"Immediate", 0}, {"Batch64", 64},
 	} {
 		b.Run(test.name, func(b *testing.B) {
-			log := newLogger(b, logger.Config{Output: io.Discard, BatchSize: test.size})
+			log := newLogger(b, logger.Config{
+				OverrideSettings: logger.Settings{BatchSize: test.size},
+				Dependencies:     logger.Dependencies{Output: io.Discard},
+			})
 			fields := []logger.Field{logger.Int("status", 200)}
 			b.ReportAllocs()
 			for b.Loop() {

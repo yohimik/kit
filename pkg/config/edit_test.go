@@ -818,10 +818,14 @@ func TestEditEscapesNewJSONKey(t *testing.T) {
 func TestCancellationPreventsReadsAndEdits(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	loader := NewLoader(Options{ReadFile: func(path string) ([]byte, error) {
-		t.Fatalf("read %s after cancellation", path)
-		return nil, nil
-	}})
+	loader := NewLoader(Options{
+		Dependencies: Dependencies{
+			ReadFile: func(path string) ([]byte, error) {
+				t.Fatalf("read %s after cancellation", path)
+				return nil, nil
+			},
+		},
+	})
 	if _, err := loader.ReadTree(ctx, "config.json"); !errors.Is(err, context.Canceled) {
 		t.Errorf("ReadTree returned %v", err)
 	}
@@ -840,10 +844,14 @@ func TestCancellationPreventsReadsAndEdits(t *testing.T) {
 func TestResolveTreePropagatesCancellationDuringRead(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	loader := NewLoader(Options{ReadFile: func(string) ([]byte, error) {
-		cancel()
-		return []byte("{}"), nil
-	}})
+	loader := NewLoader(Options{
+		Dependencies: Dependencies{
+			ReadFile: func(string) ([]byte, error) {
+				cancel()
+				return []byte("{}"), nil
+			},
+		},
+	})
 	resolver := Resolver{Candidates: func(string) ([]string, error) { return []string{"config.json"}, nil }}
 	found, err := loader.ResolveTree(ctx, t.TempDir(), resolver)
 	if !errors.Is(err, context.Canceled) || found.Path != "" {
@@ -896,7 +904,7 @@ func TestEditRefusesOrphanedYAMLAlias(t *testing.T) {
 }
 
 func TestEditWithReferencesDisabled(t *testing.T) {
-	l := NewLoader(Options{MaxRefDepth: -1})
+	l := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: -1}})
 	dir := t.TempDir()
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"size":3}`})
 	if file, _, err := l.ResolveEdit(t.Context(), path, []string{"size"}); err != nil || file != path {

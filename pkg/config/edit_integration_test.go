@@ -200,7 +200,7 @@ func TestEndToEndCanceledEditBatch(t *testing.T) {
 
 func TestEndToEndEditSourceFailures(t *testing.T) {
 	dir := t.TempDir()
-	l := NewLoader(Options{MaxRefDepth: 1})
+	l := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: 1}})
 	missing := filepath.Join(dir, "missing.yaml")
 	if err := applyEdits(t, missing); err != nil {
 		t.Fatalf("empty batch: %v", err)
@@ -229,7 +229,7 @@ func TestEndToEndEditChainSafety(t *testing.T) {
 		limit int
 		cause error
 	}{{DefaultMaxRefDepth, ErrRefCycle}, {-1, ErrRefDepth}} {
-		l := NewLoader(Options{MaxRefDepth: tc.limit})
+		l := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: tc.limit}})
 		_, readErr := l.ReadTree(t.Context(), path)
 		owner, keys, editErr := l.ResolveEdit(t.Context(), path, []string{"flow", "build"})
 		if owner != "" || keys != nil || !errors.Is(editErr, tc.cause) || !errors.Is(readErr, tc.cause) || editErr.Error() != readErr.Error() {
@@ -238,11 +238,11 @@ func TestEndToEndEditChainSafety(t *testing.T) {
 	}
 	writeFile(t, fileFixture{dir: dir, name: "nested/flow.json", body: `{"build":{"$ref":"tasks.yaml"}}`})
 	target := writeFile(t, fileFixture{dir: dir, name: "nested/tasks.yaml", body: "[test]\n"})
-	l := NewLoader(Options{MaxRefDepth: 1})
+	l := NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: 1}})
 	if owner, keys, err := l.ResolveEdit(t.Context(), path, []string{"flow", "build"}); !errors.Is(err, ErrRefDepth) || owner != "" || keys != nil {
 		t.Fatalf("depth limit ignored: %q, %q, %v", owner, keys, err)
 	}
-	l = NewLoader(Options{MaxRefDepth: 2})
+	l = NewLoader(Options{OverrideSettings: Settings{MaxRefDepth: 2}})
 	if owner, keys, err := l.ResolveEdit(t.Context(), path, []string{"flow", "build"}); err != nil || owner != target || len(keys) != 0 {
 		t.Fatalf("at depth limit: %q, %q, %v", owner, keys, err)
 	}
@@ -284,7 +284,7 @@ func TestEndToEndDuplicateReferenceOwners(t *testing.T) {
 				writeFile(t, fileFixture{dir: dir, name: name, body: `{"port":80}`})
 			}
 			for _, opts := range []Options{{}, Default()} {
-				opts.Condition = ConditionFunc(func(context.Context, string, string) (bool, error) {
+				opts.Dependencies.Condition = ConditionFunc(func(context.Context, string, string) (bool, error) {
 					t.Fatal("ran a condition before checking for duplicate keys")
 					return false, nil
 				})
@@ -342,10 +342,15 @@ func TestEndToEndReferencedAliasesAndSelectors(t *testing.T) {
 		path := writeFile(t, fileFixture{dir: dir, name: tc.name, body: tc.body})
 		keys := []string{"db", "port"}
 		var reads []string
-		l := NewLoader(Options{Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil }), ReadFile: func(file string) ([]byte, error) {
-			reads = append(reads, file)
-			return os.ReadFile(file)
-		}})
+		l := NewLoader(Options{
+			Dependencies: Dependencies{
+				Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil }),
+				ReadFile: func(file string) ([]byte, error) {
+					reads = append(reads, file)
+					return os.ReadFile(file)
+				},
+			},
+		})
 		owner, rest, err := l.ResolveEdit(t.Context(), path, keys)
 		if err != nil || owner != target || !slices.Equal(rest, []string{"port"}) || !slices.Equal(keys, []string{"db", "port"}) || !slices.Equal(reads, []string{path, target}) {
 			t.Fatalf("%s resolved %q to %q %q after reading %q, %v", tc.name, keys, owner, rest, reads, err)
@@ -358,12 +363,16 @@ func TestEndToEndCustomEditSource(t *testing.T) {
 		dir := t.TempDir()
 		path := writeFile(t, fileFixture{dir: dir, name: "app" + ext, body: "[db.ini"})
 		target := writeFile(t, fileFixture{dir: dir, name: "db.ini", body: "port=80"})
-		l := NewLoader(Options{Formats: map[string]Unmarshal{
-			ext: func(body []byte) (any, error) {
-				return map[string]any{"db": map[string]any{"$ref": strings.TrimPrefix(string(body), "[")}}, nil
+		l := NewLoader(Options{
+			Dependencies: Dependencies{
+				Formats: map[string]Unmarshal{
+					ext: func(body []byte) (any, error) {
+						return map[string]any{"db": map[string]any{"$ref": strings.TrimPrefix(string(body), "[")}}, nil
+					},
+					".ini": func([]byte) (any, error) { return map[string]any{"port": 80}, nil },
+				},
 			},
-			".ini": func([]byte) (any, error) { return map[string]any{"port": 80}, nil },
-		}})
+		})
 		tree, err := l.ReadTree(t.Context(), path)
 		if err != nil || !slices.Equal(tree.Files, []string{path, target}) {
 			t.Fatalf("read %s: %v, %v", ext, tree, err)

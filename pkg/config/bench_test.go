@@ -76,13 +76,17 @@ func formatBenchmarkKey(i int) string {
 
 // newBenchmarkLoader serves a set of documents from memory.
 func newBenchmarkLoader(files map[string]string) *Loader {
-	return NewLoader(Options{ReadFile: func(path string) ([]byte, error) {
-		body, ok := files[filepath.ToSlash(path)]
-		if !ok {
-			return nil, os.ErrNotExist
-		}
-		return []byte(body), nil
-	}})
+	return NewLoader(Options{
+		Dependencies: Dependencies{
+			ReadFile: func(path string) ([]byte, error) {
+				body, ok := files[filepath.ToSlash(path)]
+				if !ok {
+					return nil, os.ErrNotExist
+				}
+				return []byte(body), nil
+			},
+		},
+	})
 }
 
 func BenchmarkReadTree(b *testing.B) {
@@ -344,7 +348,10 @@ func BenchmarkEnvBinding(b *testing.B) {
 		environ = append(environ, EnvVarName("APP_", key, ".")+"=v")
 		environ = append(environ, "UNRELATED"+strconv.Itoa(i)+"=v")
 	}
-	binding := EnvBinding{Prefix: "APP_", Keys: keys, Environ: environ}
+	binding := EnvBinding{
+		OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: keys},
+		Dependencies:     EnvBindingDependencies{Environ: environ},
+	}
 	ctx := b.Context()
 
 	b.ReportAllocs()
@@ -397,17 +404,22 @@ func BenchmarkFold(b *testing.B) {
 
 func BenchmarkReadSettings(b *testing.B) {
 	loader := NewLoader(Options{
-		ReadFile: func(path string) ([]byte, error) {
-			if path == "app.json" {
-				return []byte(`{"$ref":{"if":"true","then":"live.json"}}`), nil
-			}
-			return []byte(`{"name":"service","server":{"port":80,"host":"local"}}`), nil
+		Dependencies: Dependencies{
+			ReadFile: func(path string) ([]byte, error) {
+				if path == "app.json" {
+					return []byte(`{"$ref":{"if":"true","then":"live.json"}}`), nil
+				}
+				return []byte(`{"name":"service","server":{"port":80,"host":"local"}}`), nil
+			},
+			Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil }),
 		},
-		Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil }),
 	})
 	sources := Sources{
-		Environment: EnvBinding{Prefix: "APP_", Keys: []string{"server.port"}, Environ: []string{"APP_SERVER_PORT=81"}},
-		Flags:       Overrides{"server.port": 8080},
+		Environment: EnvBinding{
+			OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"server.port"}},
+			Dependencies:     EnvBindingDependencies{Environ: []string{"APP_SERVER_PORT=81"}},
+		},
+		Flags: Overrides{"server.port": 8080},
 	}
 	ctx := b.Context()
 	b.ReportAllocs()
@@ -423,7 +435,10 @@ func BenchmarkUnmatchedEnvironment(b *testing.B) {
 	for i := range env {
 		env[i] = "APP_UNUSED_" + strconv.Itoa(i) + "=value"
 	}
-	binding := EnvBinding{Prefix: "APP_", Keys: []string{"name"}, Environ: env}
+	binding := EnvBinding{
+		OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"name"}},
+		Dependencies:     EnvBindingDependencies{Environ: env},
+	}
 	ctx := b.Context()
 	b.ReportAllocs()
 	for b.Loop() {
@@ -440,13 +455,17 @@ func newEditBenchmarkLoader(path, body string) *Loader {
 		path: []byte(body),
 		filepath.Join(filepath.Dir(path), "db.json"): []byte(`{"port":80}`),
 	}
-	return NewLoader(Options{ReadFile: func(name string) ([]byte, error) {
-		content, ok := files[name]
-		if !ok {
-			return nil, os.ErrNotExist
-		}
-		return content, nil
-	}})
+	return NewLoader(Options{
+		Dependencies: Dependencies{
+			ReadFile: func(name string) ([]byte, error) {
+				content, ok := files[name]
+				if !ok {
+					return nil, os.ErrNotExist
+				}
+				return content, nil
+			},
+		},
+	})
 }
 
 func BenchmarkResolveEdit(b *testing.B) {
@@ -491,13 +510,15 @@ func newConditionBenchmarkLoader(path string, size int) *Loader {
 	content := []byte(`{"db":{"$ref":{"if":"true","then":"live.json"}},"items":[` + items + `]}`)
 	live := []byte(`{"port":80}`)
 	return NewLoader(Options{
-		ReadFile: func(file string) ([]byte, error) {
-			if file == path {
-				return content, nil
-			}
-			return live, nil
+		Dependencies: Dependencies{
+			ReadFile: func(file string) ([]byte, error) {
+				if file == path {
+					return content, nil
+				}
+				return live, nil
+			},
+			Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil }),
 		},
-		Condition: ConditionFunc(func(context.Context, string, string) (bool, error) { return true, nil }),
 	})
 }
 

@@ -12,7 +12,7 @@ import (
 const allocationRunCount = 1000
 
 func TestLogAllocations(t *testing.T) {
-	log := newLogger(t, logger.Config{Output: io.Discard}).With(logger.Str("service", "api"))
+	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: io.Discard}}).With(logger.Str("service", "api"))
 	fields := []logger.Field{logger.Int("id", 1)}
 	if got := testing.AllocsPerRun(allocationRunCount, func() { log.Debug("ignored", fields...) }); got != 0 {
 		t.Errorf("disabled event allocated %.2f times", got)

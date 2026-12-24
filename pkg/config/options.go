@@ -7,8 +7,8 @@ type EnvBindingOptions EnvBinding
 
 // NewEnvBinding snapshots the key and environment slices.
 func NewEnvBinding(opts EnvBindingOptions) EnvBinding {
-	opts.Keys = slices.Clone(opts.Keys)
-	opts.Environ = slices.Clone(opts.Environ)
+	opts.OverrideSettings.Keys = slices.Clone(opts.OverrideSettings.Keys)
+	opts.Dependencies.Environ = slices.Clone(opts.Dependencies.Environ)
 	return EnvBinding(opts)
 }
 
@@ -26,7 +26,7 @@ type CgroupShellOptions CgroupShell
 
 // NewCgroupShell snapshots the shell environment for isolated conditions.
 func NewCgroupShell(opts CgroupShellOptions) CgroupShell {
-	opts.Shell = NewShell(ShellOptions(opts.Shell))
+	opts.Dependencies.Shell = NewShell(ShellOptions(opts.Dependencies.Shell))
 	return CgroupShell(opts)
 }
 

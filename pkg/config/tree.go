@@ -12,16 +12,16 @@ const initialPathCapacity = 8
 func (t *Tree) Settings(provider Optionsx, ov Overrides) map[string]any {
 	opts := settingsOptions(provider)
 	out := make(map[string]any, len(t.Root))
-	s := settings{delim: opts.KeyDelim, out: out}
+	s := settings{delim: opts.OverrideSettings.KeyDelim, out: out}
 	s.fill(t.Root, make([]string, initialLength, initialPathCapacity))
 	opts.applyOverrides(out, ov)
 	return out
 }
 
 func (opts Options) applyOverrides(out map[string]any, ov Overrides) {
-	ov.applyTo(out, opts.KeyDelim)
-	if len(ov) > noEntries && opts.Logger != nil && opts.Logger.Enabled(LevelDebug) {
-		opts.Logger.Log(LevelDebug, EventOverridesApplied, Num(countFieldKey, len(ov)))
+	ov.applyTo(out, opts.OverrideSettings.KeyDelim)
+	if len(ov) > noEntries && opts.Dependencies.Logger != nil && opts.Dependencies.Logger.Enabled(LevelDebug) {
+		opts.Dependencies.Logger.Log(LevelDebug, EventOverridesApplied, Num(countFieldKey, len(ov)))
 	}
 }
 

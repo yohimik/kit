@@ -37,12 +37,17 @@ func ExampleService_Load() {
 	if err != nil {
 		panic(err)
 	}
-	loader := config.NewLoader(config.Options{
-		Environment: config.EnvBinding{
+	binding := config.NewEnvBinding(config.EnvBindingOptions{
+		OverrideSettings: config.EnvBindingSettings{
 			Prefix: "APP_", Keys: []string{"name", "server.port", "logger.level"},
+		},
+		Dependencies: config.EnvBindingDependencies{
 			Environ: []string{"APP_NAME=jobs", "APP_SERVER_PORT=8080", "APP_LOGGER_LEVEL=debug"},
 		},
-		Flags: overrides,
+	})
+	loader := config.NewLoader(config.Options{
+		OverrideSettings: config.Settings{Flags: overrides},
+		Dependencies:     config.Dependencies{Environment: binding},
 	})
 	s := service.New(service.Options{
 		OverrideSettings: service.Settings{Name: "worker"},

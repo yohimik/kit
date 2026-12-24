@@ -10,15 +10,18 @@ import (
 func TestEndToEndOptionSnapshots(t *testing.T) {
 	keys := []string{"port"}
 	env := []string{"API_PORT=8080"}
-	binding := config.NewEnvBinding(config.EnvBindingOptions{Keys: keys, Prefix: "API_", Environ: env})
+	binding := config.NewEnvBinding(config.EnvBindingOptions{
+		OverrideSettings: config.EnvBindingSettings{Keys: keys, Prefix: "API_"},
+		Dependencies:     config.EnvBindingDependencies{Environ: env},
+	})
 	shell := config.NewShell(config.ShellOptions{Env: env})
-	isolated := config.NewCgroupShell(config.CgroupShellOptions{Shell: shell})
+	isolated := config.NewCgroupShell(config.CgroupShellOptions{Dependencies: config.CgroupShellDependencies{Shell: shell}})
 	keys[0], env[0] = "changed", "API_PORT=0"
 	if shell.Env[0] != "API_PORT=8080" {
 		t.Fatal("shell kept the caller's environment slice")
 	}
 	shell.Env[0] = "API_PORT=1"
-	if isolated.Shell.Env[0] != "API_PORT=8080" {
+	if isolated.Dependencies.Shell.Env[0] != "API_PORT=8080" {
 		t.Fatal("isolated shell shares its environment")
 	}
 	if config.NewShell(config.ShellOptions{}).Env != nil || config.NewShell(config.ShellOptions{Env: []string{}}).Env == nil {
@@ -48,25 +51,25 @@ func TestEndToEndEmptyTreeOptions(t *testing.T) {
 func TestEndToEndConditionClock(t *testing.T) {
 	first := clock.NewMock(clock.MockOptions{})
 	second := clock.NewMock(clock.MockOptions{})
-	shared := config.NewCgroupShell(config.CgroupShellOptions{Parent: "worker"})
+	shared := config.NewCgroupShell(config.CgroupShellOptions{OverrideSettings: config.CgroupShellSettings{Parent: "worker"}})
 	for _, source := range []clock.Clockx{first, second} {
-		opts := config.NewLoader(config.Options{Clock: source, Condition: &shared}).Options()
-		bound := opts.Condition.(*config.CgroupShell)
-		if bound.Clock != source || bound.Parent != shared.Parent || shared.Clock != nil {
+		opts := config.NewLoader(config.Options{Dependencies: config.Dependencies{Clock: source, Condition: &shared}}).Options()
+		bound := opts.Dependencies.Condition.(*config.CgroupShell)
+		if bound.Dependencies.Clock != source || bound.OverrideSettings.Parent != shared.OverrideSettings.Parent || shared.Dependencies.Clock != nil {
 			t.Fatal("a loader replaced another loader's clock")
 		}
-		opts = config.NewLoader(config.Options{Clock: source, Condition: shared}).Options()
-		if opts.Condition.(config.CgroupShell).Clock != source {
+		opts = config.NewLoader(config.Options{Dependencies: config.Dependencies{Clock: source, Condition: shared}}).Options()
+		if opts.Dependencies.Condition.(config.CgroupShell).Dependencies.Clock != source {
 			t.Fatal("condition did not inherit the loader clock")
 		}
 	}
-	shared.Clock = first
-	opts := config.NewLoader(config.Options{Clock: second, Condition: &shared}).Options()
-	if opts.Condition != &shared || shared.Clock != first {
+	shared.Dependencies.Clock = first
+	opts := config.NewLoader(config.Options{Dependencies: config.Dependencies{Clock: second, Condition: &shared}}).Options()
+	if opts.Dependencies.Condition != &shared || shared.Dependencies.Clock != first {
 		t.Fatal("overrode an explicit condition clock")
 	}
-	opts = config.NewLoader(config.Options{Clock: second, Condition: shared}).Options()
-	if opts.Condition.(config.CgroupShell).Clock != first {
+	opts = config.NewLoader(config.Options{Dependencies: config.Dependencies{Clock: second, Condition: shared}}).Options()
+	if opts.Dependencies.Condition.(config.CgroupShell).Dependencies.Clock != first {
 		t.Fatal("replaced a value receiver's explicit clock")
 	}
 }

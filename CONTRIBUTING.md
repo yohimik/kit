@@ -120,6 +120,11 @@ Leave unrelated code and its comments alone.
   even when there is only one setting today. Keep a caller's `context.Context` first and separate.
   Use keyed literals so adding an option leaves existing calls valid. Document zero values and
   which inputs are copied or retained. Use ordinary parameters for operations on a constructed value.
+- When a constructor takes both settings and runtime dependencies, group them in `Options`.
+  Put values such as levels and timeouts in `OverrideSettings Settings`. Put clocks, writers,
+  parsers and callbacks in `Dependencies Dependencies`. Export both types and prefix their names
+  for additional implementations, as in `EnvBindingSettings` and `EnvBindingDependencies`.
+  Decode configuration only into settings. Keep options with a single purpose flat.
 - Name structs with nouns that describe their responsibility. Use Go's exported and unexported
   casing conventions.
 - Start constructor names with `New` for exported functions or `new` for unexported functions,

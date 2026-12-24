@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"io"
 
 	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/config"
@@ -30,10 +29,8 @@ type Dependencies struct {
 	Logger   logger.Loggerx
 	Graceful graceful.Subscriptionx
 
-	LogOutput    io.Writer
-	LogFormatter logger.Formatterx
-	LogTransform logger.Transformx
-	OnLogError   func(error)
+	// Log supplies dependencies when Load creates a logger.
+	Log logger.Dependencies
 }
 
 func (d *Dependencies) fillDefaults(ctx context.Context) {
@@ -41,13 +38,16 @@ func (d *Dependencies) fillDefaults(ctx context.Context) {
 		d.Clock = clock.NewSystem(clock.SystemOptions{})
 	}
 	if d.Config == nil {
-		d.Config = config.NewLoader(config.Options{Clock: d.Clock})
+		d.Config = config.NewLoader(config.Options{Dependencies: config.Dependencies{Clock: d.Clock}})
 	}
 	if d.Flags == nil {
 		d.Flags = flags.NewSet(flags.Options{})
 	}
 	if d.Events == nil {
 		d.Events = pubsub.NewDynamicPool(pubsub.DynamicPoolOptions{})
+	}
+	if d.Log.Clock == nil {
+		d.Log.Clock = d.Clock
 	}
 	if d.Logger == nil {
 		if inherited, isPresent := logger.LookupLogger(ctx); isPresent {
@@ -58,9 +58,7 @@ func (d *Dependencies) fillDefaults(ctx context.Context) {
 
 func (d *Dependencies) newLogger(settings LogSettings) (*logger.Logger, error) {
 	return logger.New(logger.Options{
-		Level: settings.Level, Format: settings.Format, IsStackOmitted: settings.IsStackOmitted,
-		BatchSize: settings.BatchSize, FlushInterval: settings.FlushInterval,
-		Output: d.LogOutput, Formatter: d.LogFormatter, Transform: d.LogTransform,
-		Clock: d.Clock, OnError: d.OnLogError,
+		OverrideSettings: logger.Settings(settings),
+		Dependencies:     d.Log,
 	})
 }

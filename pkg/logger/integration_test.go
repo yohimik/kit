@@ -43,10 +43,39 @@ func readEvents(t *testing.T, output *bytes.Buffer) []map[string]any {
 	return events
 }
 
+func TestEndToEndOptionsReuse(t *testing.T) {
+	var first, second bytes.Buffer
+	opts := logger.Options{
+		OverrideSettings: logger.Settings{Level: logger.LevelWarn, BatchSize: 2},
+		Dependencies:     logger.Dependencies{Output: &first},
+	}
+	buffered := newLogger(t, opts)
+	if opts.Dependencies.Clock != nil || opts.Dependencies.OnError != nil {
+		t.Fatal("constructor modified caller dependencies")
+	}
+	opts.OverrideSettings = logger.Settings{Level: logger.LevelDebug}
+	opts.Dependencies.Output = &second
+	immediate := newLogger(t, opts)
+	buffered.Debug("filtered")
+	buffered.Warn("pending")
+	immediate.Debug("ready")
+	if first.Len() != 0 || !strings.Contains(second.String(), "ready") {
+		t.Fatalf("unexpected output before flush: first=%q second=%q", first.String(), second.String())
+	}
+	if err := buffered.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if events := readEvents(t, &first); len(events) != 1 || events[0]["message"] != "pending" {
+		t.Fatalf("buffered events = %v", events)
+	}
+}
+
 func TestEndToEndJSON(t *testing.T) {
 	var output bytes.Buffer
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	log := newLogger(t, logger.Config{Output: &output, Clock: clock.NewMock(clock.MockOptions{Start: stamp})})
+	log := newLogger(t, logger.Config{
+		Dependencies: logger.Dependencies{Output: &output, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+	})
 	log.Debug("ignored")
 	log.Info("done", logger.Str("item", "a\nb"), logger.Int("attempt", 0), logger.Bool("retry", false),
 		logger.Int64("change", -12), logger.Uint64("size", 42), logger.Float64("ratio", 0.5),
@@ -81,7 +110,10 @@ func TestEndToEndThresholds(t *testing.T) {
 		t.Run(minimum.String(), func(t *testing.T) {
 			var out bytes.Buffer
 			source := new(countingClock)
-			log := newLogger(t, logger.Config{Format: logger.FormatJSON, Output: &out, Level: minimum, Clock: source})
+			log := newLogger(t, logger.Config{
+				OverrideSettings: logger.Settings{Format: logger.FormatJSON, Level: minimum},
+				Dependencies:     logger.Dependencies{Output: &out, Clock: source},
+			})
 			log.Trace("trace")
 			log.Debug("debug")
 			log.Info("info")
@@ -107,7 +139,10 @@ func TestEndToEndThresholds(t *testing.T) {
 
 func TestEndToEndText(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Format: logger.FormatText, Output: &out})
+	log := newLogger(t, logger.Config{
+		OverrideSettings: logger.Settings{Format: logger.FormatText},
+		Dependencies:     logger.Dependencies{Output: &out},
+	})
 	log.With(logger.Str("worker", "api")).Warn("slow", logger.Int("tries", 2))
 	for _, part := range []string{"level=warn", "message=slow", "worker=api", "tries=2"} {
 		if !strings.Contains(out.String(), part) {
@@ -118,7 +153,7 @@ func TestEndToEndText(t *testing.T) {
 
 func TestEndToEndChildren(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out})
+	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out}})
 	fields := []logger.Field{logger.Str("name", "parent")}
 	parent := log.With(fields...)
 	fields[0] = logger.Str("name", "changed")
@@ -156,7 +191,9 @@ func (f lineFormat) Format(r logger.Record) ([]byte, error) {
 
 func TestEndToEndTransformAndFormat(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out, Formatter: lineFormat{}, Transform: redactor{}})
+	log := newLogger(t, logger.Config{
+		Dependencies: logger.Dependencies{Output: &out, Formatter: lineFormat{}, Transform: redactor{}},
+	})
 	fields := []logger.Field{logger.Str("token", "original")}
 	log.Info("start", fields...)
 	log.With(fields...).Warn("stop")
@@ -176,18 +213,21 @@ func TestEndToEndFailures(t *testing.T) {
 		cfg  logger.Config
 		want error
 	}{
-		{"JSON", logger.Config{Output: failingWriter{failure}}, failure},
-		{"text", logger.Config{Format: logger.FormatText, Output: failingWriter{failure}}, failure},
-		{"short", logger.Config{Output: failingWriter{}}, io.ErrShortWrite},
-		{"formatter", logger.Config{Formatter: lineFormat{failure}}, failure},
+		{"JSON", logger.Config{Dependencies: logger.Dependencies{Output: failingWriter{failure}}}, failure},
+		{"text", logger.Config{
+			OverrideSettings: logger.Settings{Format: logger.FormatText},
+			Dependencies:     logger.Dependencies{Output: failingWriter{failure}},
+		}, failure},
+		{"short", logger.Config{Dependencies: logger.Dependencies{Output: failingWriter{}}}, io.ErrShortWrite},
+		{"formatter", logger.Config{Dependencies: logger.Dependencies{Formatter: lineFormat{failure}}}, failure},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var out bytes.Buffer
-			if test.cfg.Output == nil {
-				test.cfg.Output = &out
+			if test.cfg.Dependencies.Output == nil {
+				test.cfg.Dependencies.Output = &out
 			}
 			var failures []error
-			test.cfg.OnError = func(err error) { failures = append(failures, err) }
+			test.cfg.Dependencies.OnError = func(err error) { failures = append(failures, err) }
 			log := newLogger(t, test.cfg)
 			log.Info("write", logger.Str("key", "value"))
 			if len(failures) != 1 || !errors.Is(failures[0], test.want) || out.Len() != 0 {
@@ -251,7 +291,7 @@ func TestEndToEndDefaultRootLogger(t *testing.T) {
 
 func TestEndToEndConcurrentChildren(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out, Transform: redactor{}}).With(logger.Str("token", "secret"))
+	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out, Transform: redactor{}}}).With(logger.Str("token", "secret"))
 	const workers = 32
 	var group sync.WaitGroup
 	for i := range workers {
@@ -272,8 +312,13 @@ func TestEndToEndConcurrentChildren(t *testing.T) {
 
 func TestEndToEndInvalidConfig(t *testing.T) {
 	for _, cfg := range []logger.Config{
-		{Level: logger.LevelTrace - 1}, {Level: logger.LevelDisabled + 1},
-		{Format: "unknown"}, {Format: logger.FormatJSON, Formatter: lineFormat{}},
+		{OverrideSettings: logger.Settings{Level: logger.LevelTrace - 1}},
+		{OverrideSettings: logger.Settings{Level: logger.LevelDisabled + 1}},
+		{OverrideSettings: logger.Settings{Format: "unknown"}},
+		{
+			OverrideSettings: logger.Settings{Format: logger.FormatJSON},
+			Dependencies:     logger.Dependencies{Formatter: lineFormat{}},
+		},
 	} {
 		if log, err := logger.New(cfg); err == nil || log != nil {
 			t.Errorf("accepted %+v", cfg)
@@ -283,7 +328,7 @@ func TestEndToEndInvalidConfig(t *testing.T) {
 
 func TestEndToEndTypedNilError(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Output: &out})
+	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out}})
 	var err *os.PathError
 	log.Error("typed nil", logger.Err(err))
 	events := readEvents(t, &out)
@@ -294,7 +339,10 @@ func TestEndToEndTypedNilError(t *testing.T) {
 
 func TestEndToEndSingleTextLine(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Format: logger.FormatText, Output: &out})
+	log := newLogger(t, logger.Config{
+		OverrideSettings: logger.Settings{Format: logger.FormatText},
+		Dependencies:     logger.Dependencies{Output: &out},
+	})
 	log.Info("received\nforged", logger.Str("key\r", "value\x1b[31m"), logger.Err(errors.New("line\nbreak")))
 	if strings.Count(out.String(), "\n") != 1 || strings.ContainsAny(out.String(), "\r\x1b") {
 		t.Fatalf("unsafe text event %q", out.String())
@@ -319,7 +367,10 @@ func TestEndToEndWriteErrorUnlocksOutput(t *testing.T) {
 		t.Run(string(format), func(t *testing.T) {
 			var out retryWriter
 			var log *logger.Logger
-			log = newLogger(t, logger.Config{Output: &out, Format: format, OnError: func(error) { log.Warn("recovered") }})
+			log = newLogger(t, logger.Config{
+				OverrideSettings: logger.Settings{Format: format},
+				Dependencies:     logger.Dependencies{Output: &out, OnError: func(error) { log.Warn("recovered") }},
+			})
 			done := make(chan struct{})
 			go func() { defer close(done); log.Info("initial") }()
 			select {
@@ -347,7 +398,9 @@ func TestEndToEndDefaultErrorReport(t *testing.T) {
 	original := os.Stderr
 	os.Stderr = file
 	defer func() { os.Stderr = original }()
-	log := newLogger(t, logger.Config{Output: failingWriter{errors.New("private output details")}})
+	log := newLogger(t, logger.Config{
+		Dependencies: logger.Dependencies{Output: failingWriter{errors.New("private output details")}},
+	})
 	log.Info("private message")
 	got, err := os.ReadFile(file.Name())
 	if err != nil || string(got) != "logger: cannot write event\n" {

@@ -237,7 +237,7 @@ func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (s
 		if node == nil {
 			return path, keyPath, nil
 		}
-		_, isRef := node[l.opts.RefKey]
+		_, isRef := node[l.opts.OverrideSettings.RefKey]
 		var value any
 		var isLocal bool
 		if len(rest) != noEntries {
@@ -282,7 +282,7 @@ type editSource struct {
 // Keep the original YAML nodes for ownership checks. A caller-supplied
 // parser owns its syntax, even when it replaces a built-in extension.
 func (s *editSource) decode(ctx context.Context) (any, error) {
-	if s.loader.opts.Formats != nil || (s.format != yamlExtension && s.format != shortYAMLExtension) {
+	if s.loader.opts.Dependencies.Formats != nil || (s.format != yamlExtension && s.format != shortYAMLExtension) {
 		return s.fileSource.decode(ctx)
 	}
 	doc, err := decodeEditYAML(s.content)
@@ -300,15 +300,15 @@ func (s *editSource) decode(ctx context.Context) (any, error) {
 // Decoding into maps can collapse duplicate keys. Check the original bytes
 // before crossing a file boundary, since the writer only sees the destination.
 func (s *editSource) checkReferenceOwner(root any, parents []string) error {
-	refKey := s.loader.opts.RefKey
+	refKey := s.loader.opts.OverrideSettings.RefKey
 	switch s.format {
 	case jsonExtension:
-		if s.loader.opts.Formats == nil && s.isUniqueJSONReference(root, parents) {
+		if s.loader.opts.Dependencies.Formats == nil && s.isUniqueJSONReference(root, parents) {
 			return nil
 		}
 		span, err := findJSONSpan(s.content, append(slices.Clip(parents), refKey))
 		if err != nil {
-			if s.loader.opts.Formats != nil && !errors.Is(err, ErrFoldCollision) {
+			if s.loader.opts.Dependencies.Formats != nil && !errors.Is(err, ErrFoldCollision) {
 				return nil
 			}
 			return err
@@ -337,7 +337,7 @@ func (s *editSource) isUniqueJSONReference(root any, parents []string) bool {
 			return lookupMiss
 		}
 	}
-	refKey := s.loader.opts.RefKey
+	refKey := s.loader.opts.OverrideSettings.RefKey
 	if _, ok := node[refKey].(string); !ok || bytes.Count(s.content, []byte(jsonQuote+refKey+jsonQuote)) != singleTargetCount {
 		return lookupMiss
 	}
@@ -366,7 +366,7 @@ func (s *editSource) checkYAMLReference(keys []string) error {
 			return err
 		}
 		if value == nil {
-			if s.loader.opts.Formats != nil {
+			if s.loader.opts.Dependencies.Formats != nil {
 				// A custom parser can synthesize keys absent from the source.
 				return nil
 			}
@@ -424,7 +424,7 @@ func (l *Loader) editObject(value any, rest []string) (map[string]any, error) {
 	for raw, child := range mapping {
 		name := WeakScalarString(raw)
 		isTarget := len(rest) != noEntries && strings.EqualFold(name, rest[firstIndex])
-		if _, exists := node[name]; exists && (name == l.opts.RefKey || isTarget) {
+		if _, exists := node[name]; exists && (name == l.opts.OverrideSettings.RefKey || isTarget) {
 			return nil, fmt.Errorf(ambiguousEditErrorFormat, name, ErrFoldCollision)
 		}
 		node[name] = child
@@ -462,10 +462,10 @@ func (l *Loader) editConflict(location editLocation, depth int, cause error) err
 	at := editKeyPath(keys[:depth])
 	if cause == ErrMultiRefEdit {
 		return &KeyError{File: location.path, Key: at,
-			Err: fmt.Errorf(mergedEditErrorFormat, cause, key, l.opts.RefKey, l.opts.RefKey)}
+			Err: fmt.Errorf(mergedEditErrorFormat, cause, key, l.opts.OverrideSettings.RefKey, l.opts.OverrideSettings.RefKey)}
 	}
 	return &KeyError{File: location.path, Key: at,
-		Err: fmt.Errorf(composedEditErrorFormat, cause, key, l.opts.RefKey, l.opts.RefKey)}
+		Err: fmt.Errorf(composedEditErrorFormat, cause, key, l.opts.OverrideSettings.RefKey, l.opts.OverrideSettings.RefKey)}
 }
 
 // StringMapAt reads a string-valued object at keyPath. A missing key returns nil.
