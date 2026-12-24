@@ -148,7 +148,8 @@ names a file or a nonempty list of files. Quote single-line scripts so YAML read
 - `if` runs first, followed by each `elif` in order. The first command to exit with status 0 selects
   its `then` branch. Status 1 tries the next condition. Other exit statuses fail the load.
 - If nothing matches, the loader uses `else`. Omitting `else` makes an unmatched condition an
-  `ErrRefTarget` error. A loader without a condition evaluator also returns `ErrRefTarget`.
+  `ErrRefTarget` error. A loader without a condition evaluator returns an error that matches both
+  `ErrRefTarget` and `ErrConditionsOff` and ends with `script conditions are turned off`.
 - Each test runs in a separate `sh -c` process in the directory of the file containing the reference.
   Only the exit status selects a branch. The loader discards stdout and stderr.
 - `Shell.Path` defaults to `sh` on PATH. On Windows, install a POSIX shell and supply its path if

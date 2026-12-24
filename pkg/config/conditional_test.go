@@ -177,6 +177,13 @@ func TestEndToEndConditionFailures(t *testing.T) {
 			t.Fatalf("edit returned %s %v, %v, want %v", file, keys, err, tc.want)
 		}
 	}
+	for _, off := range []Conditionx{nil, ConditionFunc(nil)} {
+		_, err := NewLoader(Options{Dependencies: Dependencies{Condition: off}}).ReadTree(t.Context(), path)
+		if !errors.Is(err, ErrConditionsOff) || !strings.HasSuffix(err.Error(), "script conditions are turned off") ||
+			strings.Contains(err.Error(), "Dependencies") {
+			t.Fatalf("a loader without conditions returned %v", err)
+		}
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	l := NewLoader(Options{

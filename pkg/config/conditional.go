@@ -22,7 +22,7 @@ const (
 	invalidScriptByte        = 0
 	invalidConditionFormat   = "%w: expected a nonempty if script, then, optional elif list and optional else"
 	invalidBranchErrorFormat = "%w: each conditional branch must contain a path or a nonempty list of paths"
-	disabledConditionFormat  = "%w: script conditions require Options.Dependencies.Condition"
+	disabledConditionFormat  = "%w: %w"
 	failedConditionFormat    = "%w: evaluating reference condition: %w"
 	missingBranchErrorFormat = "%w: no condition matched and no else branch was supplied"
 )
@@ -39,7 +39,7 @@ type ConditionFunc func(ctx context.Context, script, dir string) (bool, error)
 // Evaluate calls the supplied function.
 func (f ConditionFunc) Evaluate(ctx context.Context, script, dir string) (bool, error) {
 	if f == nil {
-		return referenceAbsent, fmt.Errorf(disabledConditionFormat, ErrRefTarget)
+		return referenceAbsent, fmt.Errorf(disabledConditionFormat, ErrRefTarget, ErrConditionsOff)
 	}
 	return f(ctx, script, dir)
 }
@@ -90,7 +90,7 @@ func validateClause(clause map[string]any) error {
 func (r *refResolver) appendConditional(ctx context.Context, targets []string, selector map[string]any, file string) ([]string, error) {
 	evaluator := r.loader.opts.Dependencies.Condition
 	if evaluator == nil {
-		return nil, fmt.Errorf(disabledConditionFormat, ErrRefTarget)
+		return nil, fmt.Errorf(disabledConditionFormat, ErrRefTarget, ErrConditionsOff)
 	}
 	if len(r.chain) >= r.loader.opts.OverrideSettings.MaxRefDepth {
 		return nil, ErrRefDepth

@@ -18,6 +18,7 @@ const (
 	refEditErrorMessage           = "a key composed from a $ref and the keys beside it cannot be rewritten in place"
 	multiRefEditErrorMessage      = "a key merged from several $ref files cannot be rewritten in place"
 	noConfigErrorMessage          = "no config file found"
+	conditionsOffErrorMessage     = "script conditions are turned off"
 	fileReadErrorPrefix           = "cannot read "
 	errorSeparator                = ": "
 	chainSeparator                = " -> "
@@ -44,6 +45,11 @@ var (
 
 	// ErrRefTarget identifies an invalid or unmatched reference.
 	ErrRefTarget = errors.New(refTargetErrorMessage)
+
+	// ErrConditionsOff accompanies ErrRefTarget when a file uses a script
+	// condition and the loader has no evaluator. Its text names no Go API, so
+	// an application can show it to the person who wrote the file.
+	ErrConditionsOff = errors.New(conditionsOffErrorMessage)
 
 	// ErrUnknownKey is a key no fields table holds: the field does not exist,
 	// which is where a typo lands.
