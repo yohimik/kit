@@ -18,6 +18,7 @@ func configgenSettingsLogSettingsFields(dst *LogSettings) kitconfig.Fields {
 		"level":         setLogLevel(&dst.Level),
 		"format":        setLogFormat(&dst.Format),
 		"timeformat":    kitconfig.String(&dst.TimeFormat),
+		"fieldsfirst":   kitconfig.Bool(&dst.AreFieldsFirst),
 		"omitcolor":     kitconfig.Bool(&dst.IsColorOmitted),
 		"omitstack":     setOmitStack(&dst.IsStackOmitted),
 		"batchsize":     setBatchSize(&dst.BatchSize),

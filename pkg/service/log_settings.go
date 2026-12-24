@@ -23,6 +23,7 @@ type LogSettings struct {
 	Level          logger.Level  `config:",setter=setLogLevel"`
 	Format         logger.Format `config:",setter=setLogFormat"`
 	TimeFormat     string
+	AreFieldsFirst bool          `config:"fieldsFirst"`
 	IsColorOmitted bool          `config:"omitColor"`
 	IsStackOmitted bool          `config:"omitStack,setter=setOmitStack"`
 	BatchSize      int           `config:",setter=setBatchSize"`

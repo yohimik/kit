@@ -297,3 +297,32 @@ func TestEndToEndConfigLoggerBridge(t *testing.T) {
 		t.Fatal("a bridge without a logger is enabled")
 	}
 }
+
+func TestEndToEndFieldsFirstLogSettings(t *testing.T) {
+	var out bytes.Buffer
+	s := service.New(service.Options{
+		OverrideSettings: service.Settings{Name: "worker"},
+		Dependencies: service.Dependencies{
+			Tree: &config.Tree{Root: map[string]any{"logger": map[string]any{"fieldsFirst": true}}},
+			Log:  logger.Dependencies{Output: &out},
+		},
+	})
+	defer s.Stop()
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	s.Logger().Info("ready", logger.Int("port", 8080))
+	if !strings.HasPrefix(out.String(), `{"level":"info","service":"worker","port":8080,"time":"`) || !strings.HasSuffix(out.String(), `","message":"ready"}`+"\n") {
+		t.Fatalf("fields are not first in %q", out.String())
+	}
+	invalid := service.New(service.Options{
+		Dependencies: service.Dependencies{
+			Tree: &config.Tree{Root: map[string]any{"logger": map[string]any{"fieldsFirst": "sometimes"}}},
+			Log:  logger.Dependencies{Output: new(bytes.Buffer)},
+		},
+	})
+	defer invalid.Stop()
+	if err := invalid.Load(); err == nil || !strings.Contains(err.Error(), "fieldsFirst") {
+		t.Fatalf("an invalid fieldsFirst returned %v", err)
+	}
+}
