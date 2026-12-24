@@ -2,6 +2,7 @@
 package clock
 
 import (
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -25,10 +26,16 @@ func (System) Now() time.Time {
 	return time.Now()
 }
 
-// Mock holds an instant until Set or Advance changes it.
+// Mock holds an instant until Set or Advance changes it, and fires its
+// timers, tickers and deadlines as the instant passes them.
 // The zero value starts at the zero time. Do not copy a Mock after first use.
 type Mock struct {
 	current atomic.Pointer[time.Time]
+	// moveMu orders whole updates. mu guards the timers between their steps.
+	moveMu  sync.Mutex
+	mu      sync.Mutex
+	timers  map[*mockTimer]struct{}
+	changed chan struct{}
 }
 
 // MockOptions configures the initial instant of a mock clock.
@@ -55,21 +62,21 @@ func mockTime(current *time.Time) time.Time {
 	return *current
 }
 
-// Set replaces the current time, including its location.
+// Set replaces the current time, including its location, and fires the timers it passes.
 func (m *Mock) Set(current time.Time) {
-	m.current.Store(&current)
+	m.moveMu.Lock()
+	defer m.moveMu.Unlock()
+	m.moveTo(current)
 }
 
-// Advance moves the clock by delta and returns the new time. Negative deltas rewind it.
+// Advance moves the clock by delta, fires the timers it passes in deadline
+// order and returns the new time. Negative deltas rewind it.
 func (m *Mock) Advance(delta time.Duration) time.Time {
-	var next time.Time
-	for {
-		current := m.current.Load()
-		next = mockTime(current).Add(delta)
-		if m.current.CompareAndSwap(current, &next) {
-			return next
-		}
-	}
+	m.moveMu.Lock()
+	defer m.moveMu.Unlock()
+	next := m.Now().Add(delta)
+	m.moveTo(next)
+	return next
 }
 
 // Mockx lets a test change the time observed through Clockx.
