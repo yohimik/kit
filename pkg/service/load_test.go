@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -283,6 +284,126 @@ func TestEndToEndStopDuringLoad(t *testing.T) {
 		if err := s.Load(); !errors.Is(err, context.Canceled) {
 			t.Fatalf("retry after stop: %v", err)
 		}
+	}
+}
+
+func TestEndToEndLoadAfterStop(t *testing.T) {
+	var reads atomic.Int32
+	loader := config.NewLoader(config.Options{
+		OverrideSettings: config.Settings{Path: "app.json"},
+		Dependencies: config.Dependencies{ReadFile: func(string) ([]byte, error) {
+			reads.Add(1)
+			return []byte(`{"name":"after"}`), nil
+		}},
+	})
+	s := service.New(service.Options{
+		OverrideSettings: service.Settings{Name: "before"},
+		Dependencies:     service.Dependencies{Config: loader},
+	})
+	s.Stop()
+	if err := s.Load(); !errors.Is(err, context.Canceled) || s.Name() != "before" || s.Settings() != nil || reads.Load() != 0 {
+		t.Fatalf("load after stop: %v, name %q, reads %d", err, s.Name(), reads.Load())
+	}
+}
+
+// cancelingLoader stops the service while its load is in flight but still
+// returns the tree, as a loader that ignores cancellation would.
+type cancelingLoader struct {
+	*config.Loader
+	cancel context.CancelFunc
+}
+
+func (l cancelingLoader) LoadSettings(ctx context.Context) (*config.Tree, error) {
+	tree, err := l.Loader.LoadSettings(ctx)
+	l.cancel()
+	return tree, err
+}
+
+func TestEndToEndCanceledLoadDiscardsTree(t *testing.T) {
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	loader := config.NewLoader(config.Options{
+		OverrideSettings: config.Settings{Path: "app.json"},
+		Dependencies:     config.Dependencies{ReadFile: func(string) ([]byte, error) { return []byte(`{"name":"after"}`), nil }},
+	})
+	var out bytes.Buffer
+	s := service.NewWithContext(parent, service.Options{
+		OverrideSettings: service.Settings{Name: "before"},
+		Dependencies: service.Dependencies{
+			Config: cancelingLoader{Loader: loader, cancel: cancel},
+			Log:    logger.Dependencies{Output: &out},
+		},
+	})
+	defer s.Stop()
+	if err := s.Load(); !errors.Is(err, context.Canceled) || s.Name() != "before" || s.Settings() != nil || out.Len() != 0 {
+		t.Fatalf("canceled load: %v, name %q, output %q", err, s.Name(), out.String())
+	}
+}
+
+func TestEndToEndLoadFailureFallbackLogger(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.json")
+	for _, tc := range []struct {
+		name      string
+		settings  service.LogSettings
+		formatter logger.Formatterx
+		want      string
+	}{
+		{"disabled", service.LogSettings{Level: logger.LevelDisabled}, nil, ""},
+		{"text", service.LogSettings{Format: logger.FormatText}, nil, "message=service.load.failed"},
+		{"formatter", service.LogSettings{Format: logger.FormatText}, lineFormat{}, "error service.load.failed service=api"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			s := service.New(service.Options{
+				OverrideSettings: service.Settings{Name: "api", Logger: tc.settings},
+				Dependencies: service.Dependencies{
+					Config: config.NewLoader(config.Options{OverrideSettings: config.Settings{Path: path}}),
+					Log:    logger.Dependencies{Output: &out, Formatter: tc.formatter},
+				},
+			})
+			defer s.Stop()
+			err := s.Load()
+			if !errors.Is(err, os.ErrNotExist) || !strings.Contains(out.String(), tc.want) || (tc.want == "") != (out.Len() == 0) {
+				t.Fatalf("error %v, output %q", err, out.String())
+			}
+		})
+	}
+}
+
+type lineFormat struct{}
+
+func (lineFormat) Format(record logger.Record) ([]byte, error) {
+	line := fmt.Sprintf("%s %s", record.Level, record.Message)
+	for _, field := range record.Fields {
+		line += fmt.Sprintf(" %s=%v", field.Key, field.Value)
+	}
+	return []byte(line + "\n"), nil
+}
+
+func TestEndToEndConcurrentStop(t *testing.T) {
+	input := make(chan os.Signal, 1)
+	sub := graceful.NewSubscription(t.Context(), graceful.Options{Signals: input})
+	defer sub.Close()
+	var out bytes.Buffer
+	s := service.New(service.Options{
+		OverrideSettings: service.Settings{Name: "queue", Logger: service.LogSettings{BatchSize: 10}},
+		Dependencies: service.Dependencies{
+			Graceful: sub,
+			Log:      logger.Dependencies{Output: &out},
+		},
+	})
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	s.Logger().Info("pending")
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(s.Stop)
+	}
+	group.Wait()
+	s.Stop()
+	if s.Context().Err() != context.Canceled || s.FlushError() != nil || strings.Count(out.String(), "\n") != 1 || !strings.Contains(out.String(), "pending") {
+		t.Fatalf("context %v, flush %v, output %q", s.Context().Err(), s.FlushError(), out.String())
 	}
 }
 
