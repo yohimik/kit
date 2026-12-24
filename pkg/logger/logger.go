@@ -68,9 +68,9 @@ type Loggerx interface {
 
 // Logger adds child fields and level shortcuts to a backend. Its zero value is silent.
 type Logger struct {
-	opts      WrapOptions
-	fields    []Field
-	omitStack bool
+	opts           WrapOptions
+	fields         []Field
+	isStackOmitted bool
 }
 
 // WrapOptions supplies a backend for an application logger.
@@ -122,7 +122,7 @@ func (l *Logger) log(level Level, message string, fields []Field) {
 	case len(l.fields) != noFields:
 		fields = slices.Concat(l.fields, fields)
 	}
-	if level >= LevelError && !l.omitStack {
+	if level >= LevelError && !l.isStackOmitted {
 		fields = appendErrorStack(fields)
 	}
 	l.opts.Backend.Log(level, message, fields...)

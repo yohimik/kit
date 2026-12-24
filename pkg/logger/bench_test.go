@@ -11,16 +11,16 @@ import (
 func BenchmarkErrorStack(b *testing.B) {
 	cause := errors.New("failed")
 	for _, test := range []struct {
-		name string
-		err  error
-		omit bool
+		name           string
+		err            error
+		isStackOmitted bool
 	}{
 		{"Omitted", cause, true},
 		{"LogSite", cause, false},
 		{"Captured", logger.WithStack(cause), false},
 	} {
 		b.Run(test.name, func(b *testing.B) {
-			log := newLogger(b, logger.Config{Output: io.Discard, OmitStack: test.omit})
+			log := newLogger(b, logger.Config{Output: io.Discard, IsStackOmitted: test.isStackOmitted})
 			fields := []logger.Field{logger.Err(test.err)}
 			b.ReportAllocs()
 			for b.Loop() {

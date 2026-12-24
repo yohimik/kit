@@ -16,15 +16,14 @@ const (
 	minimumInterval     = 0
 )
 
-//go:generate go run github.com/yohimik/kit/pkg/config/cmd/configgen -type logSettings -output log_settings_fields.gen.go
-
-// Only these logger options may be supplied by configuration sources.
-type logSettings struct {
-	Level         logger.Level  `config:",setter=setLogLevel"`
-	Format        logger.Format `config:",setter=setLogFormat"`
-	OmitStack     bool
-	BatchSize     int           `config:",setter=setBatchSize"`
-	FlushInterval time.Duration `config:",setter=setFlushInterval"`
+// LogSettings controls the logger created by Load. Its zero value writes
+// unbatched JSON at info and above with automatic error traces.
+type LogSettings struct {
+	Level          logger.Level  `config:",setter=setLogLevel"`
+	Format         logger.Format `config:",setter=setLogFormat"`
+	IsStackOmitted bool          `config:"omitStack,setter=setOmitStack"`
+	BatchSize      int           `config:",setter=setBatchSize"`
+	FlushInterval  time.Duration `config:",setter=setFlushInterval"`
 }
 
 func setLogLevel(dst *logger.Level) config.Setter {
@@ -44,13 +43,17 @@ func setLogLevel(dst *logger.Level) config.Setter {
 
 func setLogFormat(dst *logger.Format) config.Setter {
 	return func(value any, at string) error {
-		format, ok := value.(string)
-		if !ok || (logger.Format(format) != logger.FormatJSON && logger.Format(format) != logger.FormatText) {
+		format, isString := value.(string)
+		if !isString || (logger.Format(format) != logger.FormatJSON && logger.Format(format) != logger.FormatText) {
 			return config.Wants(at, invalidFormatType)
 		}
 		*dst = logger.Format(format)
 		return nil
 	}
+}
+
+func setOmitStack(dst *bool) config.Setter {
+	return config.Bool(dst)
 }
 
 func setBatchSize(dst *int) config.Setter {

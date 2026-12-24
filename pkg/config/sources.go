@@ -8,8 +8,23 @@ type Sources struct {
 	Flags       Overrides
 }
 
+// LoadSettings reads the configured file and environment, then applies the
+// flags supplied to NewLoader. Each call returns a fresh tree.
+func (l *Loader) LoadSettings(ctx context.Context) (*Tree, error) {
+	l = l.loader()
+	values, files, err := l.ReadSettings(ctx, l.opts.Path, Sources{
+		Environment: l.opts.Environment,
+		Flags:       l.opts.Flags,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Tree{Root: values, Files: files}, nil
+}
+
 // ReadSettings resolves the file and applies environment and flag overrides in
-// order. An empty path loads only the supplied layers. Files lists the active
+// order. It ignores the path and layers configured for LoadSettings.
+// An empty path loads only the supplied layers. Files lists the active
 // dependencies in read order, suitable for watch.Options.Load.
 func (l *Loader) ReadSettings(ctx context.Context, path string, sources Sources) (map[string]any, []string, error) {
 	l = l.loader()

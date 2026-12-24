@@ -7,6 +7,7 @@ import (
 
 	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/config"
+	"github.com/yohimik/kit/pkg/flags"
 	"github.com/yohimik/kit/pkg/logger"
 	"github.com/yohimik/kit/pkg/service"
 )
@@ -17,7 +18,10 @@ func (s scheduler) nextRun() time.Time { return s.Clock().Now().Add(time.Hour) }
 
 func ExampleNewWithContext() {
 	source := clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0).UTC()})
-	s := scheduler{service.NewWithContext(context.Background(), service.Options{Name: "daily", Clock: source})}
+	s := scheduler{service.NewWithContext(context.Background(), service.Options{
+		OverrideSettings: service.Settings{Name: "daily"},
+		Dependencies:     service.Dependencies{Clock: source},
+	})}
 	defer s.Stop()
 	fmt.Println(service.GetName(s.Context()), s.nextRun().Format(time.Kitchen))
 	s.Stop()
@@ -28,12 +32,21 @@ func ExampleNewWithContext() {
 }
 
 func ExampleService_Load() {
+	parser := flags.NewSet(flags.Options{Flags: flags.Set{"name": {Kind: flags.String}}})
+	overrides, _, err := parser.Parse([]string{"--name=queue"})
+	if err != nil {
+		panic(err)
+	}
+	loader := config.NewLoader(config.Options{
+		Environment: config.EnvBinding{
+			Prefix: "APP_", Keys: []string{"name", "server.port", "logger.level"},
+			Environ: []string{"APP_NAME=jobs", "APP_SERVER_PORT=8080", "APP_LOGGER_LEVEL=debug"},
+		},
+		Flags: overrides,
+	})
 	s := service.New(service.Options{
-		Name: "worker",
-		Sources: config.Sources{Environment: config.EnvBinding{
-			Prefix: "APP_", Keys: []string{"server.port", "logger.level"},
-			Environ: []string{"APP_SERVER_PORT=8080", "APP_LOGGER_LEVEL=debug"},
-		}},
+		OverrideSettings: service.Settings{Name: "worker"},
+		Dependencies:     service.Dependencies{Config: loader, Flags: parser},
 	})
 	var lifecycle service.Servicex = s
 	defer lifecycle.Stop()
@@ -41,5 +54,5 @@ func ExampleService_Load() {
 		panic(err)
 	}
 	fmt.Println(s.Name(), s.Settings()["server"], s.Logger().IsEnabled(logger.LevelDebug))
-	// Output: worker map[port:8080] true
+	// Output: queue map[port:8080] true
 }

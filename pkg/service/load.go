@@ -10,8 +10,7 @@ import (
 )
 
 const (
-	loggerKey             = "logger"
-	missingKey            = ""
+	invalidNameReason     = "invalid service name"
 	loadFailedEvent       = "service.load.failed"
 	pathKey               = "path"
 	reasonKey             = "reason"
@@ -33,30 +32,41 @@ func (s *Service) Load() error {
 		return nil
 	}
 
-	values, files, err := s.opts.Config.ReadSettings(s.Context(), s.opts.ConfigPath, s.opts.Sources)
+	tree, err := s.Config().LoadSettings(s.Context())
 	if err != nil {
 		return s.reportLoadFailure(err, readFailureReason(err))
 	}
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	settings := &config.Tree{Root: values, Files: files}
-	if s.opts.Logger != nil {
-		current := *s.state.Load()
-		current.settings = settings
-		s.state.Store(&current)
-		return nil
-	}
-	cfg, err := readLogConfig(values, s.opts.LogConfig)
+	resolved, err := s.opts.resolveSettings(tree.Root)
 	if err != nil {
-		return s.reportLoadFailure(err, invalidLoggingReason)
+		return s.reportLoadFailure(err, settingsFailureReason(err))
 	}
-	log, err := logger.New(cfg)
-	if err != nil {
-		return s.reportLoadFailure(err, invalidLoggingReason)
+	backend := s.opts.Dependencies.Logger
+	if backend == nil {
+		backend, err = s.opts.Dependencies.newLogger(resolved.Logger)
+		if err != nil {
+			return s.reportLoadFailure(err, invalidLoggingReason)
+		}
 	}
-	s.state.Store(s.newState(log, settings))
+	state := s.newState(resolved.Name, backend, tree)
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	s.state.Store(state)
 	return nil
+}
+
+func settingsFailureReason(err error) string {
+	if errors.Is(err, errInvalidName) {
+		return invalidNameReason
+	}
+	var collision *config.FoldCollisionError
+	if errors.As(err, &collision) && config.Fold(collision.At) != loggerSetting && config.Fold(collision.First) == nameSetting {
+		return invalidNameReason
+	}
+	return invalidLoggingReason
 }
 
 func readFailureReason(err error) string {
@@ -77,54 +87,24 @@ func (s *Service) reportLoadFailure(cause error, reason string) error {
 		return cause
 	}
 	log := s.Logger()
-	if s.opts.Logger == nil {
-		cfg := s.opts.LogConfig
+	if s.opts.Dependencies.Logger == nil {
+		cfg := s.opts.OverrideSettings.Logger
 		if cfg.Level == logger.LevelDisabled {
 			return cause
 		}
 		// Startup must still report invalid batch or format options.
-		fallback := logger.Options{
-			Output: cfg.Output, Now: cfg.Now, OnError: cfg.OnError,
-			Formatter: cfg.Formatter, Transform: cfg.Transform,
-		}
-		if cfg.Formatter == nil && cfg.Format == logger.FormatText {
+		var fallback LogSettings
+		if s.opts.Dependencies.LogFormatter == nil && cfg.Format == logger.FormatText {
 			fallback.Format = logger.FormatText
 		}
-		base, err := logger.New(fallback)
+		base, err := s.opts.Dependencies.newLogger(fallback)
 		if err != nil {
 			return errors.Join(cause, err)
 		}
-		log = base.With(logger.Str(serviceKey, s.opts.Name))
+		log = base.With(logger.Str(serviceKey, s.Name()))
 	}
-	log.Error(loadFailedEvent, logger.Str(pathKey, s.opts.ConfigPath), logger.Str(reasonKey, reason))
+	log.Error(loadFailedEvent, logger.Str(pathKey, s.Config().Options().Path), logger.Str(reasonKey, reason))
 	return errors.Join(cause, log.Flush())
-}
-
-func readLogConfig(values map[string]any, cfg logger.Options) (logger.Options, error) {
-	var section any
-	var name string
-	for _, key := range config.SortedKeys(values) {
-		if config.Fold(key) != loggerKey {
-			continue
-		}
-		if name != missingKey {
-			return cfg, &config.FoldCollisionError{At: loggerKey, First: name, Second: key}
-		}
-		name, section = key, values[key]
-	}
-	if section == nil {
-		return cfg, nil
-	}
-	settings := logSettings{
-		Level: cfg.Level, Format: cfg.Format, OmitStack: cfg.OmitStack,
-		BatchSize: cfg.BatchSize, FlushInterval: cfg.FlushInterval,
-	}
-	if err := config.DecodeObject(section, loggerKey, logSettingsFields(&settings)); err != nil {
-		return cfg, err
-	}
-	cfg.Level, cfg.Format, cfg.OmitStack = settings.Level, settings.Format, settings.OmitStack
-	cfg.BatchSize, cfg.FlushInterval = settings.BatchSize, settings.FlushInterval
-	return cfg, nil
 }
 
 // Settings returns a copy of the merged settings, or nil before a successful Load.

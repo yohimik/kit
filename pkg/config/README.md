@@ -19,7 +19,8 @@ Go 1.25 or later.
 
 The zero value of `Loader` and a nil `*Loader` use the defaults. Use `NewLoader` to supply a reader,
 parser table, environment lookup or logger. Pass `TreeReaderx` to code that only reads files and `SettingsReaderx`
-to code that combines several sources. `Loaderx` includes discovery, editing and decoding. `Treex` renders or clones a tree,
+to code that supplies sources on each read. `Loaderx` includes `LoadSettings`, discovery, editing and decoding.
+`Treex` renders or clones a tree,
 `Optionsx` supplies rendering options and `PreparedEditx` commits an edit.
 
 Use `NewEnvBinding(EnvBindingOptions{...})`, `NewShell(ShellOptions{...})` and
@@ -268,22 +269,37 @@ if err := config.DecodeObject(values, "", ConfigFields(&dst)); err != nil {
 
 ## Combine files, environment and flags
 
-Use `ReadSettings` to resolve references and apply each source in order. The file supplies the base values,
-declared environment variables override them, and explicitly supplied flags win last.
+Configure the sources once when creating a loader. Each call to `LoadSettings` reads the file and resolves
+references, applies the declared environment variables and then applies the explicitly supplied flags.
 
 ```go
-values, files, err := loader.ReadSettings(ctx, "app.yaml", config.Sources{
-    Environment: config.EnvBinding{Prefix: "APP_", Keys: []string{"server.port"}},
-    Flags:       flagOverrides,
+loader := config.NewLoader(config.Options{
+    Path: "app.yaml",
+    Environment: config.NewEnvBinding(config.EnvBindingOptions{
+        Prefix: "APP_", Keys: []string{"server.port"},
+    }),
+    Flags: flagOverrides,
 })
+tree, err := loader.LoadSettings(ctx)
+if err != nil {
+    return err
+}
 ```
+
+`tree.Root` holds the merged settings. `tree.Files` lists the files in read order, including references.
+An empty `Path` skips the file. An error returns a nil tree. The loader copies parsed flags at construction.
+The environment binding reads the process environment on each load unless given a fixed `Environ` slice.
 
 Pass the overrides returned by [flags](../flags) or its pflag adapter. Omitted flags leave earlier values in place.
 An explicit false, zero, empty string or empty list replaces the earlier value. A flag can replace an entire
 object even when the environment supplied a nested key. `Environment` accepts any `EnvBindingx` implementation.
 
-Pass an empty file path for environment and flag settings alone. The returned file list is ready for
-`watch.Options.Load`. An error discards both results.
+Use `ReadSettings` when the path or bindings vary per call. This method uses only the supplied path and
+sources, independent of the ones configured for `LoadSettings`. Its return values fit `watch.Options.Load`.
+
+```go
+values, files, err := loader.ReadSettings(ctx, path, config.Sources{Flags: flagOverrides})
+```
 
 ## Overrides
 

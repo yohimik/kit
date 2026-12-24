@@ -25,21 +25,6 @@ type Servicex interface {
 	Stop()
 }
 
-// Options supplies startup settings and dependencies. The caller retains
-// ownership of shared dependencies and keeps source maps and slices immutable.
-type Options struct {
-	Name       string
-	ConfigPath string
-	Sources    config.Sources
-	LogConfig  logger.Options
-	Clock      clock.Clockx
-	Config     config.Loaderx
-	Flags      flags.Setx
-	Events     pubsub.Poolx
-	Logger     logger.Loggerx
-	Graceful   graceful.Subscriptionx
-}
-
 // Service holds the lifetime and dependencies of one service. Embed *Service
 // and call Stop when finished. Dependencies shared across workers must be safe
 // for concurrent use. Do not copy a Service after first use.
@@ -57,7 +42,6 @@ type Service struct {
 
 type serviceState struct {
 	ctx      context.Context
-	log      *logger.Logger
 	settings *config.Tree
 }
 
@@ -71,46 +55,28 @@ func New(opts Options) *Service {
 // NewWithContext derives a service from ctx. An explicit logger takes precedence
 // over the context logger. Load creates a logger when neither is supplied.
 func NewWithContext(ctx context.Context, opts Options) *Service {
-	if opts.Clock == nil {
-		opts.Clock = clock.NewSystem(clock.SystemOptions{})
-	}
-	if opts.Config == nil {
-		opts.Config = config.NewLoader(config.Options{})
-	}
-	if opts.Flags == nil {
-		opts.Flags = flags.NewSet(flags.Options{})
-	}
-	if opts.Events == nil {
-		opts.Events = pubsub.NewDynamicPool(pubsub.DynamicPoolOptions{})
-	}
-	if opts.Logger == nil {
-		if inherited, ok := logger.LookupLogger(ctx); ok {
-			opts.Logger = inherited
-		}
-	}
-	if opts.LogConfig.Now == nil {
-		opts.LogConfig.Now = opts.Clock.Now
-	}
+	opts.Dependencies.fillDefaults(ctx)
 	parent := ctx
-	ctx, cancel := context.WithCancel(context.WithValue(ctx, nameKey{}, opts.Name))
+	ctx, cancel := context.WithCancel(parent)
 	s := &Service{opts: opts, ctx: ctx, cancel: cancel}
-	s.state.Store(s.newState(opts.Logger, nil))
-	if opts.Graceful != nil || parent.Done() != nil {
+	s.state.Store(s.newState(opts.OverrideSettings.Name, opts.Dependencies.Logger, nil))
+	if opts.Dependencies.Graceful != nil || parent.Done() != nil {
 		s.joinFlush = s.flushOnCancel()
 	}
-	if opts.Graceful != nil {
-		s.watchDone = watchShutdown(ctx, cancel, opts.Graceful)
+	if opts.Dependencies.Graceful != nil {
+		s.watchDone = watchShutdown(ctx, cancel, opts.Dependencies.Graceful)
 	}
 	return s
 }
 
-func (s *Service) newState(backend logger.Loggerx, settings *config.Tree) *serviceState {
-	log := logger.Wrap(logger.WrapOptions{Backend: backend}).With(logger.Str(serviceKey, s.opts.Name))
-	ctx := logger.WithLogger(s.ctx, log)
+func (s *Service) newState(name string, backend logger.Loggerx, settings *config.Tree) *serviceState {
+	log := logger.Wrap(logger.WrapOptions{Backend: backend}).With(logger.Str(serviceKey, name))
+	ctx := context.WithValue(s.ctx, nameKey{}, name)
+	ctx = logger.WithLogger(ctx, log)
 	if backend != nil {
 		ctx = config.WithLogger(ctx, configLogger{log: log})
 	}
-	return &serviceState{ctx: ctx, log: log, settings: settings}
+	return &serviceState{ctx: ctx, settings: settings}
 }
 
 // A handler registered on a shared subscription would retain stopped services
@@ -198,26 +164,26 @@ func GetName(ctx context.Context) string {
 	return name
 }
 
-// Name returns the supplied name.
-func (s *Service) Name() string { return s.opts.Name }
+// Name returns the default name until Load publishes the configured name.
+func (s *Service) Name() string { return GetName(s.Context()) }
 
 // Context returns the current service context with its name and logger.
 func (s *Service) Context() context.Context { return s.state.Load().ctx }
 
 // Logger returns the child logger carrying the service name.
-func (s *Service) Logger() *logger.Logger { return s.state.Load().log }
+func (s *Service) Logger() *logger.Logger { return logger.GetLogger(s.Context()) }
 
 // Clock returns the supplied clock or the system clock.
-func (s *Service) Clock() clock.Clockx { return s.opts.Clock }
+func (s *Service) Clock() clock.Clockx { return s.opts.Dependencies.Clock }
 
 // Config returns the supplied loader or a default loader.
-func (s *Service) Config() config.Loaderx { return s.opts.Config }
+func (s *Service) Config() config.Loaderx { return s.opts.Dependencies.Config }
 
 // Flags returns the supplied parser or an empty flag set.
-func (s *Service) Flags() flags.Setx { return s.opts.Flags }
+func (s *Service) Flags() flags.Setx { return s.opts.Dependencies.Flags }
 
 // Events returns the supplied pool or a private dynamic pool.
-func (s *Service) Events() pubsub.Poolx { return s.opts.Events }
+func (s *Service) Events() pubsub.Poolx { return s.opts.Dependencies.Events }
 
 // Graceful returns the shared listener, or nil when none was supplied.
-func (s *Service) Graceful() graceful.Subscriptionx { return s.opts.Graceful }
+func (s *Service) Graceful() graceful.Subscriptionx { return s.opts.Dependencies.Graceful }

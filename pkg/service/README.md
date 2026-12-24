@@ -23,30 +23,51 @@ func (w *Worker) Run(jobs <-chan string) {
 }
 ```
 
-`service.New(service.Options{Name: "worker"})` starts with a background context.
-Use `NewWithContext(ctx, opts)` to inherit a parent lifetime. Both constructors take the name in `Options.Name`.
+`service.New(service.Options{})` starts with a background context.
+Use `NewWithContext(ctx, opts)` to inherit a parent lifetime.
 Accept `service.Servicex` when a caller only needs `Load() error` and `Stop()`.
+
+| Constructor input | Purpose |
+| --- | --- |
+| `OverrideSettings` | Initial `service.Settings` with the service name and logger settings. |
+| `Dependencies` | Caller-supplied implementations, output writer and logging hooks. |
 
 ## Load settings and start a worker
 
-Call `Load` before handing the service context or logger to workers. The following worker reads a file,
-applies explicit environment bindings and creates a named logger. The application owns the signal listener.
+Call `Load` before handing the service context or logger to workers. Parse command-line arguments in the
+application and pass the supplied flags to `config.Options.Flags`. The [loader](../config#combine-files-environment-and-flags)
+owns the file path, environment bindings and flag overrides. The application owns the signal listener.
 
 ```go
+parser := flags.NewSet(flags.Options{Flags: flags.Set{
+    "name":      {Kind: flags.String},
+    "log-level": {Key: "logger.level"},
+}})
+overrides, _, err := parser.Parse(os.Args[1:])
+if err != nil {
+    return err
+}
+
+loader := config.NewLoader(config.Options{
+    Path: "worker.json",
+    Environment: config.NewEnvBinding(config.EnvBindingOptions{
+        Prefix: "APP_",
+        Keys:   []string{"name", "logger.level", "logger.batchSize", "server.port"},
+    }),
+    Flags: overrides,
+})
+
 shutdown := graceful.Subscribe(ctx)
 defer shutdown.Close()
 
 worker := &Worker{Service: service.NewWithContext(ctx, service.Options{
-    Name:       "queue",
-    Graceful:   shutdown,
-    ConfigPath: "worker.json",
-    Sources: config.Sources{
-        Environment: config.EnvBinding{
-            Prefix: "APP_",
-            Keys:   []string{"logger.level", "logger.batchSize", "server.port"},
-        },
+    OverrideSettings: service.Settings{
+        Name:   "worker",
+        Logger: service.LogSettings{Level: logger.LevelInfo},
     },
-    LogConfig: logger.Options{Output: os.Stdout},
+    Dependencies: service.Dependencies{
+        Config: loader, Flags: parser, Graceful: shutdown, LogOutput: os.Stdout,
+    },
 })}
 defer worker.Stop()
 if err := worker.Load(); err != nil {
@@ -59,40 +80,49 @@ A `worker.json` file can contain both logger settings and application settings.
 
 ```json
 {
+    "name": "queue",
     "logger": {"level": "debug", "format": "json", "batchSize": 64, "flushInterval": "250ms"},
     "server": {"port": 8080}
 }
 ```
 
-- An empty `ConfigPath` skips the file. `Sources.Environment` selects which variables to read.
-  For this example, `APP_LOGGER_LEVEL=warn` replaces the file's level.
-  Put parsed overrides in `Sources.Flags` to give them highest priority.
-- `Settings()` returns a copy of the merged settings. `Files()` lists the files read, including references.
+- `OverrideSettings` replaces the built-in defaults. `Load` then applies the file, declared environment variables
+  and explicit flags in that order.
+  In this example the initial name is `worker`, the file selects `queue`, `APP_NAME=jobs` selects `jobs`
+  and `--name=priority` wins over all three. An empty `config.Options.Path` skips the file.
+- The top-level `name` must be a string. An omitted or null name keeps the default. An explicit empty string
+  such as `--name=` clears it. The name appears in log output, so use a public identifier.
+- `Settings()` returns a copy of the merged file, environment and flag values. Constructor defaults stay
+  separate. Use `Name()` for the effective name. `Files()` lists the files read, including references.
   Both return nil before a successful load. Concurrent calls share a successful load. A failed load can be retried.
-- Without an injected logger, `Load` applies the `logger` section to `LogConfig`. Use a lower-case level,
+- Without an injected logger, `Load` applies the `logger` section to `OverrideSettings.Logger`. Use a lower-case level,
   a `json` or `text` format, a nonnegative event count and a duration such as `250ms`.
-  Unset fields keep the program defaults. The service clock supplies timestamps unless `LogConfig.Now` is set.
+  Unset fields keep the program defaults. The service clock supplies timestamps unless `Dependencies.LogNow` is set.
 - Set `logger.level` to `fatal` to record only fatal events. Set `logger.omitStack` to `true` to skip automatic
-  [error traces](../logger#log-failures). Use `worker.Logger().Log(logger.LevelFatal, "stopping", logger.Err(err))`
+  [error traces](../logger#log-failures). An explicit `false` restores traces even when
+  `OverrideSettings.Logger.IsStackOmitted` is true. Use `worker.Logger().Log(logger.LevelFatal, "stopping", logger.Err(err))`
   and return to let deferred shutdown run. The `Fatal` shortcut exits immediately after flushing the logger.
-- An explicit `Options.Logger` takes precedence over an inherited logger. Either one keeps its own configuration
-  and is available before `Load`. Otherwise the service starts silent. Contexts obtained before `Load` retain their original logger.
+- An explicit `Dependencies.Logger` takes precedence over an inherited logger. Either one keeps its configuration,
+  ignores the `logger` section and supplies a child with the resolved name. Otherwise the service starts silent.
+  Contexts obtained before `Load` keep their original name and logger. All contexts share the same cancellation signal.
 - If the file, environment or logger settings are invalid, `Load` returns the cause. It reports `service.load.failed`
   through the named logger or a temporary logger using the application's output and hooks.
-  The event includes the path and a safe reason. It omits raw settings and parser errors.
+  A failed load keeps the startup name, context and logger. The event includes the path and a safe reason.
+  It omits raw settings and parser errors.
   Explicitly disabled logging and ordinary cancellation stay quiet.
 
-See the [startup tests](load_test.go) for override order, retries and shutdown during a load.
+See the [settings tests](settings_test.go) for name precedence and shared loggers, and the
+[startup tests](load_test.go) for retries and shutdown during a load.
 
-The [logger settings](log_settings.go) declare which options configuration files, environment variables and flags
-can set. The [generated field map](log_settings_fields.gen.go) uses the service's validators for levels, formats,
-decimal batch sizes and durations. Output writers, clocks and hooks come from `LogConfig`.
+The [service settings](settings.go) and [logger settings](log_settings.go) declare the keys owned by the service.
+The [generated field map](settings_fields.gen.go) validates the name and logging options. Other application sections
+remain available through `Settings()`. Configuration sources cannot replace injected dependencies.
 After changing the fields or tags, run `go generate ./pkg/service` from the repository root and commit the updated map.
 Applications can build and run the service without running the generator.
 
 ## Share dependencies
 
-Each method returns the dependency passed in the corresponding `Options` field or the default below.
+Each method uses the corresponding field in `Options.Dependencies` or the default below.
 
 | Method | Default |
 | --- | --- |
@@ -103,19 +133,17 @@ Each method returns the dependency passed in the corresponding `Options` field o
 | `Logger()` | A child of the [context logger](../logger) or the logger created by `Load`. |
 | `Graceful()` | No signal listener. Pass a shared [subscription](../graceful) to stop on soft shutdown. |
 
-`Name()` returns the supplied string. `service.GetName(ctx)` retrieves it from the service context and returns an empty string
+`Name()` returns the resolved string. `service.GetName(ctx)` retrieves it from the service context and returns an empty string
 when absent. `logger.GetLogger(ctx)` retrieves the child logger. The child adds a `service` field and leaves its parent unchanged.
+
+When migrating from flat options, move `Name` to `OverrideSettings.Name` and the level, format, stack and batch settings
+from `LogConfig` to `OverrideSettings.Logger`. Move the writer and hooks to `Dependencies.LogOutput`, `LogFormatter`,
+`LogTransform`, `LogNow` and `OnLogError`. Move the file path, environment binding and parsed flags into
+`config.Options` and pass the loader through `Dependencies.Config`. `Dependencies.Flags` exposes the parser
+to workers. The service never parses process arguments itself.
 
 Pass the service context to the loader to include the service name on configuration events. A loader's explicit logger
 still takes precedence. Before a service logger is installed, an existing config context logger stays in effect.
-
-```go
-overrides, rest, err := worker.Flags().Parse(args)
-if err != nil {
-    return err
-}
-settings, files, err := worker.Config().ReadSettings(worker.Context(), path, config.Sources{Flags: overrides})
-```
 
 Supply a flag set such as `flags.Set{"port": {Kind: flags.Int}}` to accept `--port=0`.
 See the [integration tests](integration_test.go) for a complete file load and an explicit zero override.

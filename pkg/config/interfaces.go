@@ -23,6 +23,7 @@ type Loaderx interface {
 	Optionsx
 	TreeReaderx
 	SettingsReaderx
+	LoadSettings(context.Context) (*Tree, error)
 	Resolve(context.Context, string, Resolver) (string, string, error)
 	ResolveTree(context.Context, string, Resolver) (Resolution, error)
 	ResolveEdit(context.Context, string, []string) (string, []string, error)

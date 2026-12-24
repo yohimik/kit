@@ -37,12 +37,14 @@ func TestEndToEndLoad(t *testing.T) {
 	t.Setenv("KIT_WORKER_SERVER_HOST", "")
 	var out bytes.Buffer
 	clock := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0).UTC()})
+	loader := config.NewLoader(config.Options{
+		Path:        path,
+		Environment: config.EnvBinding{Prefix: "KIT_WORKER_", Keys: []string{"logger.level", "server.host", "server.port"}},
+		Flags:       config.Overrides{"logger.batchSize": 2, "server.port": 0},
+	})
 	s := service.New(service.Options{
-		Name: "worker", ConfigPath: path, Clock: clock, LogConfig: logger.Config{Output: &out},
-		Sources: config.Sources{
-			Environment: config.EnvBinding{Prefix: "KIT_WORKER_", Keys: []string{"logger.level", "server.host", "server.port"}},
-			Flags:       config.Overrides{"logger.batchSize": 2, "server.port": 0},
-		},
+		OverrideSettings: service.Settings{Name: "worker"},
+		Dependencies:     service.Dependencies{Config: loader, Clock: clock, LogOutput: &out},
 	})
 	var lifecycle service.Servicex = s
 	defer lifecycle.Stop()
@@ -94,7 +96,13 @@ func TestEndToEndLoad(t *testing.T) {
 func TestEndToEndLoadFailureAndRetry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.json")
 	var out bytes.Buffer
-	s := service.New(service.Options{Name: "scheduler", ConfigPath: path, LogConfig: logger.Config{Output: &out, BatchSize: 32}})
+	loader := config.NewLoader(config.Options{
+		Path: path,
+	})
+	s := service.New(service.Options{
+		OverrideSettings: service.Settings{Name: "scheduler", Logger: service.LogSettings{BatchSize: 32}},
+		Dependencies:     service.Dependencies{Config: loader, LogOutput: &out},
+	})
 	defer s.Stop()
 	if err := s.Load(); !errors.Is(err, os.ErrNotExist) || s.Settings() != nil {
 		t.Fatalf("missing file: %v", err)
@@ -126,7 +134,13 @@ func (e envFailure) Overrides(context.Context) (config.Overrides, error) { retur
 func TestEndToEndLoadPrivateError(t *testing.T) {
 	for _, cause := range []error{errors.New("private credentials"), os.ErrPermission} {
 		var out bytes.Buffer
-		s := service.New(service.Options{Name: "api", Sources: config.Sources{Environment: envFailure{cause}}, LogConfig: logger.Config{Output: &out}})
+		loader := config.NewLoader(config.Options{
+			Environment: envFailure{cause},
+		})
+		s := service.New(service.Options{
+			OverrideSettings: service.Settings{Name: "api"},
+			Dependencies:     service.Dependencies{Config: loader, LogOutput: &out},
+		})
 		err := s.Load()
 		s.Stop()
 		if !errors.Is(err, cause) || strings.Contains(out.String(), "private") || !strings.Contains(out.String(), "service.load.failed") {
@@ -155,8 +169,11 @@ func TestEndToEndInvalidLoggerSettings(t *testing.T) {
 	} {
 		t.Run(body, func(t *testing.T) {
 			var out bytes.Buffer
-			loader := config.NewLoader(config.Options{ReadFile: func(string) ([]byte, error) { return []byte(body), nil }})
-			s := service.New(service.Options{Name: "worker", Config: loader, ConfigPath: "app.json", LogConfig: logger.Config{Output: &out}})
+			loader := config.NewLoader(config.Options{Path: "app.json", ReadFile: func(string) ([]byte, error) { return []byte(body), nil }})
+			s := service.New(service.Options{
+				OverrideSettings: service.Settings{Name: "worker"},
+				Dependencies:     service.Dependencies{Config: loader, LogOutput: &out},
+			})
 			defer s.Stop()
 			err := s.Load()
 			if err == nil || s.Settings() != nil || !strings.Contains(out.String(), "invalid logger settings") || strings.Contains(out.String(), "private") {
@@ -168,11 +185,14 @@ func TestEndToEndInvalidLoggerSettings(t *testing.T) {
 
 func TestEndToEndConcurrentLoad(t *testing.T) {
 	var calls atomic.Int32
-	loader := config.NewLoader(config.Options{ReadFile: func(string) ([]byte, error) {
+	loader := config.NewLoader(config.Options{Path: "app.json", ReadFile: func(string) ([]byte, error) {
 		calls.Add(1)
-		return []byte(`{"port":1}`), nil
+		return []byte(`{"name":"queue","port":1}`), nil
 	}})
-	s := service.New(service.Options{Name: "queue", Config: loader, ConfigPath: "app.json"})
+	s := service.New(service.Options{
+		OverrideSettings: service.Settings{Name: "startup"},
+		Dependencies:     service.Dependencies{Config: loader},
+	})
 	defer s.Stop()
 	var group sync.WaitGroup
 	for range 32 {
@@ -182,7 +202,7 @@ func TestEndToEndConcurrentLoad(t *testing.T) {
 			if err := s.Load(); err != nil {
 				t.Error(err)
 			}
-			if s.Settings()["port"] != float64(1) || service.GetName(s.Context()) != "queue" {
+			if s.Settings()["port"] != float64(1) || s.Name() != "queue" || service.GetName(s.Context()) != "queue" {
 				t.Error("missing state")
 			}
 		})
@@ -196,13 +216,15 @@ func TestEndToEndConcurrentLoad(t *testing.T) {
 func TestEndToEndStopDuringLoad(t *testing.T) {
 	for _, readErr := range []error{nil, context.Canceled} {
 		started, finish := make(chan struct{}), make(chan struct{})
-		loader := config.NewLoader(config.Options{ReadFile: func(string) ([]byte, error) {
+		loader := config.NewLoader(config.Options{Path: "app.json", ReadFile: func(string) ([]byte, error) {
 			close(started)
 			<-finish
 			return []byte("{}"), readErr
 		}})
 		var out bytes.Buffer
-		s := service.New(service.Options{Config: loader, ConfigPath: "app.json", LogConfig: logger.Config{Output: &out}})
+		s := service.New(service.Options{
+			Dependencies: service.Dependencies{Config: loader, LogOutput: &out},
+		})
 		result := make(chan error, 1)
 		go func() { result <- s.Load() }()
 		<-started
@@ -223,7 +245,10 @@ func TestEndToEndFlushOnShutdown(t *testing.T) {
 		sub := graceful.NewSubscription(t.Context(), graceful.Options{Signals: input})
 		defer sub.Close()
 		var out bytes.Buffer
-		s := service.New(service.Options{Name: "queue", Graceful: sub, LogConfig: logger.Config{Output: &out, BatchSize: 10}})
+		s := service.New(service.Options{
+			OverrideSettings: service.Settings{Name: "queue", Logger: service.LogSettings{BatchSize: 10}},
+			Dependencies:     service.Dependencies{Graceful: sub, LogOutput: &out},
+		})
 		defer s.Stop()
 		if err := s.Load(); err != nil {
 			t.Fatal(err)
@@ -257,7 +282,10 @@ func TestEndToEndInheritedBatch(t *testing.T) {
 		}
 		parent, cancel := context.WithCancel(logger.WithLogger(t.Context(), log))
 		defer cancel()
-		s := service.NewWithContext(parent, service.Options{Name: "worker", LogConfig: logger.Config{Output: io.Discard}})
+		s := service.NewWithContext(parent, service.Options{
+			OverrideSettings: service.Settings{Name: "worker"},
+			Dependencies:     service.Dependencies{LogOutput: io.Discard},
+		})
 		defer s.Stop()
 		if err := s.Load(); err != nil {
 			t.Fatal(err)
@@ -277,7 +305,10 @@ func TestEndToEndInheritedBatch(t *testing.T) {
 
 func TestEndToEndInvalidLoggerDefaults(t *testing.T) {
 	var out bytes.Buffer
-	s := service.New(service.Options{Name: "worker", LogConfig: logger.Config{Output: &out, BatchSize: -10}})
+	s := service.New(service.Options{
+		OverrideSettings: service.Settings{Name: "worker", Logger: service.LogSettings{BatchSize: -10}},
+		Dependencies:     service.Dependencies{LogOutput: &out},
+	})
 	defer s.Stop()
 	if err := s.Load(); err == nil || !strings.Contains(out.String(), "service.load.failed") || !strings.Contains(out.String(), `"service":"worker"`) {
 		t.Fatalf("invalid defaults: %v, output %q", err, out.String())
@@ -288,12 +319,15 @@ func TestEndToEndFatalSettings(t *testing.T) {
 	for _, omit := range []string{"true", "false"} {
 		t.Run(omit, func(t *testing.T) {
 			var out bytes.Buffer
-			s := service.New(service.Options{
-				Name: "worker", LogConfig: logger.Config{Output: &out, OmitStack: omit == "false", BatchSize: 8},
-				Sources: config.Sources{Environment: config.EnvBinding{
+			loader := config.NewLoader(config.Options{
+				Environment: config.EnvBinding{
 					Prefix: "APP_", Keys: []string{"logger.level", "logger.omitStack"},
 					Environ: []string{"APP_LOGGER_LEVEL=fatal", "APP_LOGGER_OMITSTACK=" + omit},
-				}},
+				},
+			})
+			s := service.New(service.Options{
+				OverrideSettings: service.Settings{Name: "worker", Logger: service.LogSettings{IsStackOmitted: omit == "false", BatchSize: 8}},
+				Dependencies:     service.Dependencies{Config: loader, LogOutput: &out},
 			})
 			defer s.Stop()
 			if err := s.Load(); err != nil {
@@ -316,12 +350,15 @@ func TestEndToEndFatalSettings(t *testing.T) {
 
 func TestEndToEndEnvironmentOnly(t *testing.T) {
 	var out bytes.Buffer
-	s := service.New(service.Options{
-		Name: "env", LogConfig: logger.Config{Output: &out},
-		Sources: config.Sources{Environment: config.EnvBinding{
+	loader := config.NewLoader(config.Options{
+		Environment: config.EnvBinding{
 			Prefix: "API_", Keys: []string{"logger.batchSize", "logger.format"},
 			Environ: []string{"API_LOGGER_BATCHSIZE=02", "API_LOGGER_FORMAT=text"},
-		}},
+		},
+	})
+	s := service.New(service.Options{
+		OverrideSettings: service.Settings{Name: "env"},
+		Dependencies:     service.Dependencies{Config: loader, LogOutput: &out},
 	})
 	defer s.Stop()
 	if err := s.Load(); err != nil {
@@ -342,9 +379,10 @@ type failingOutput struct{}
 func (failingOutput) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func TestEndToEndStopFlushFailure(t *testing.T) {
-	s := service.New(service.Options{LogConfig: logger.Config{
-		Output: failingOutput{}, BatchSize: 8, OnError: func(error) {},
-	}})
+	s := service.New(service.Options{
+		OverrideSettings: service.Settings{Logger: service.LogSettings{BatchSize: 8}},
+		Dependencies:     service.Dependencies{LogOutput: failingOutput{}, OnLogError: func(error) {}},
+	})
 	if err := s.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +415,7 @@ func TestEndToEndStopWaitsForAutomaticFlush(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		parent, cancel := context.WithCancel(t.Context())
 		backend := &shutdownBackend{started: make(chan struct{}), release: make(chan struct{})}
-		s := service.NewWithContext(parent, service.Options{Logger: backend})
+		s := service.NewWithContext(parent, service.Options{Dependencies: service.Dependencies{Logger: backend}})
 		cancel()
 		<-backend.started
 		done := make(chan struct{})
@@ -406,15 +444,21 @@ func TestEndToEndGeneratedLogSettings(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		var out bytes.Buffer
-		s := service.New(service.Options{
-			Name: "worker", ConfigPath: path,
-			LogConfig: logger.Options{
-				Output: &out, Level: logger.LevelWarn, Format: logger.FormatJSON,
-				OmitStack: true, BatchSize: 1, FlushInterval: time.Hour,
-			},
-			Sources: config.Sources{Environment: config.EnvBinding{
+		loader := config.NewLoader(config.Options{
+			Path: path,
+			Environment: config.EnvBinding{
 				Prefix: "APP_", Keys: []string{"logger.batchSize"}, Environ: []string{"APP_LOGGER_BATCHSIZE=08"},
-			}},
+			},
+		})
+		s := service.New(service.Options{
+			OverrideSettings: service.Settings{
+				Name: "worker",
+				Logger: service.LogSettings{
+					Level: logger.LevelWarn, Format: logger.FormatJSON,
+					IsStackOmitted: true, BatchSize: 1, FlushInterval: time.Hour,
+				},
+			},
+			Dependencies: service.Dependencies{Config: loader, LogOutput: &out},
 		})
 		defer s.Stop()
 		if err := s.Load(); err != nil {

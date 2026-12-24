@@ -8,6 +8,13 @@ import (
 // Overrides maps delimited configuration paths to replacement values.
 type Overrides map[string]any
 
+func (o Overrides) clone() Overrides {
+	if o == nil {
+		return nil
+	}
+	return cloneMap(o)
+}
+
 // MergeOverrides overlays exact paths. An empty overlay returns base unchanged.
 func MergeOverrides(base, over Overrides) Overrides {
 	if len(over) == noEntries {
@@ -47,11 +54,7 @@ func (o Overrides) applyTo(out map[string]any, delim string) {
 		if existing, isFound := FoldKey(node, last); isFound && existing != last {
 			delete(node, existing)
 		}
-		// A later override can descend into this object and change it.
-		if object, ok := o[key].(map[string]any); ok {
-			node[last] = cloneMap(object)
-			continue
-		}
-		node[last] = o[key]
+		// Later overrides and callers may mutate nested objects and lists.
+		node[last] = cloneValue(o[key])
 	}
 }

@@ -12,7 +12,7 @@ const workerName = "worker"
 type nameKey struct{}
 
 func serviceContext(parent context.Context) (context.Context, func()) {
-	s := service.NewWithContext(parent, service.Options{Name: workerName})
+	s := service.NewWithContext(parent, service.Options{OverrideSettings: service.Settings{Name: workerName}})
 	return s.Context(), s.Stop
 }
 

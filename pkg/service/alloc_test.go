@@ -12,9 +12,11 @@ import (
 const allocationRunCount = 1000
 
 func TestLookupAllocations(t *testing.T) {
-	s := service.New(service.Options{Name: "worker"})
+	s := service.New(service.Options{OverrideSettings: service.Settings{Name: "worker"}})
 	defer s.Stop()
 	if got := testing.AllocsPerRun(allocationRunCount, func() {
+		s.Name()
+		s.Logger()
 		service.GetName(s.Context())
 		logger.GetLogger(s.Context())
 	}); got != 0 {

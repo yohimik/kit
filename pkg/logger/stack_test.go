@@ -112,7 +112,7 @@ func TestEndToEndStackOverrides(t *testing.T) {
 	log.Error("nil", logger.Err(missing))
 	log.With(cause).Error("removed", logger.Err(nil))
 	log.With(cause).Error("masked", logger.Str("error", "redacted"))
-	quiet := newLogger(t, logger.Config{Output: &out, OmitStack: true})
+	quiet := newLogger(t, logger.Config{Output: &out, IsStackOmitted: true})
 	quiet.With(logger.Str("job", "queue")).Error("quiet", logger.Err(captureFailure(errors.New("failed"))))
 	log.Error("override", logger.Str("stack", "custom"), cause)
 	events := readEvents(t, &out)

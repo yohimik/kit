@@ -56,8 +56,8 @@ type Options struct {
 	Transform Transformx
 	Now       func() time.Time
 	OnError   func(error)
-	// OmitStack suppresses automatic stack traces for error and fatal events.
-	OmitStack bool
+	// IsStackOmitted suppresses automatic stack traces for error and fatal events.
+	IsStackOmitted bool
 	// BatchSize is the maximum events per write. Zero and one write immediately.
 	BatchSize int
 	// FlushInterval bounds the age of a pending batch. Zero disables the timer.
@@ -93,7 +93,7 @@ func New(cfg Options) (*Logger, error) {
 		return nil, err
 	}
 	r.encode = encode
-	return &Logger{opts: WrapOptions{Backend: r}, omitStack: cfg.OmitStack}, nil
+	return &Logger{opts: WrapOptions{Backend: r}, isStackOmitted: cfg.IsStackOmitted}, nil
 }
 
 func reportFailure(error) {

@@ -54,7 +54,7 @@ func checkSettings(log *logger.Logger, path string) error {
   JSON and text escape line breaks so each event stays on one line.
 - Only error and fatal events with a non-nil error in the final `error` field get an automatic trace.
   An explicit `stack` field takes precedence. Transforms can remove or replace the trace before formatting.
-  Set `OmitStack: true` to skip automatic traces when source locations are sensitive or errors are frequent.
+  Set `IsStackOmitted: true` to skip automatic traces when source locations are sensitive or errors are frequent.
 
 **`log.Fatal("cannot start", logger.Err(err))` flushes the logger and exits with status 1.**
 It exits even when logging is disabled. Go skips deferred cleanup. Reserve this shortcut for application entry points.

@@ -82,6 +82,15 @@ func unmarshalTOML(content []byte) (any, error) {
 
 // Options configures a Loader. The zero value selects the defaults.
 type Options struct {
+	// Path selects the file for LoadSettings. Leave it empty to skip the file.
+	Path string
+
+	// Environment supplies overrides after the file on each LoadSettings call.
+	Environment EnvBindingx
+
+	// Flags holds explicitly parsed overrides, applied last by LoadSettings.
+	Flags Overrides
+
 	// RefKey is case-sensitive and defaults to DefaultRefKey.
 	RefKey string
 
@@ -143,12 +152,14 @@ type Loader struct {
 
 // NewLoader applies defaults to opts. Keep the supplied parser table immutable during use.
 func NewLoader(opts Options) *Loader {
+	opts.Flags = opts.Flags.clone()
 	return &Loader{opts: opts.withDefaults()}
 }
 
 // Options returns the effective options, including defaults.
 func (l *Loader) Options() Options {
 	o := l.loader().opts
+	o.Flags = o.Flags.clone()
 	if o.Formats == nil {
 		o.Formats = DefaultFormats()
 	}
