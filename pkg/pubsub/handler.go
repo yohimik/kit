@@ -25,11 +25,6 @@ type Handlerx interface {
 	Handle(context.Context) (context.Context, error)
 }
 
-// Handler is the conventional name for the event handler contract.
-//
-//namingcheck:exempt Preserves the public handler type name.
-type Handler = Handlerx
-
 // HandlerFunc adapts an ordinary function to Handlerx.
 type HandlerFunc func(context.Context) (context.Context, error)
 

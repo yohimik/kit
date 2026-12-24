@@ -13,7 +13,7 @@ currently empty. Each call creates an independent set of registrations.
 
 ## Pass context between handlers
 
-Implement `pubsub.Handlerx` (also named `Handler`) on an object or convert a function with `pubsub.HandlerFunc(fn)`.
+Implement `pubsub.Handlerx` on an object or convert a function with `pubsub.HandlerFunc(fn)`.
 The interface has one method, `Handle(context.Context) (context.Context, error)`.
 Each handler receives the context returned by the previous handler. Return `ctx, nil` to leave it unchanged.
 
@@ -49,8 +49,7 @@ fmt.Println(updated.Value(workerKey{}))
 - Pass a non-nil context. A handler that returns `nil, nil` stops delivery with `pubsub.ErrNilContext`.
 - Handlers decide how to respond to cancellation. A panic propagates to the caller and skips the remaining handlers.
 
-When migrating from function-only registration, change variables of function type `pubsub.Handler` to
-`pubsub.HandlerFunc`. Wrap ordinary functions at registration and replacement. Objects with a `Handle` method
+Wrap ordinary functions with `pubsub.HandlerFunc` at registration and replacement. Objects with a `Handle` method
 can be passed directly. Nil interfaces, typed nil pointers and nil functions are rejected.
 
 Accept `Eventx` for delivery, `Staticx` or `Dynamicx` for registration, and `Subscriptionx` for replacing and

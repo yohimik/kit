@@ -29,7 +29,7 @@ type Subscription struct {
 }
 
 // RegisterHandler appends a handler. A nil handler returns a zero Subscription.
-func (d *Dynamic) RegisterHandler(handler Handler) Subscription {
+func (d *Dynamic) RegisterHandler(handler Handlerx) Subscription {
 	if isNilHandler(handler) {
 		return Subscription{}
 	}
@@ -56,7 +56,7 @@ func (d *Dynamic) Trigger(ctx context.Context) (context.Context, error) {
 
 // Replace updates the handler in place in the registration order.
 // It returns false for a nil handler or an inactive subscription.
-func (s Subscription) Replace(handler Handler) bool {
+func (s Subscription) Replace(handler Handlerx) bool {
 	return !isNilHandler(handler) && s.update(handler)
 }
 
@@ -66,7 +66,7 @@ func (s Subscription) Unsubscribe() bool {
 	return s.update(nil)
 }
 
-func (s Subscription) update(handler Handler) bool {
+func (s Subscription) update(handler Handlerx) bool {
 	d := s.event
 	if d == nil {
 		return subscriptionInactive

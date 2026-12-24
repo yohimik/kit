@@ -163,8 +163,7 @@ names a file or a nonempty list of files. Quote single-line scripts so YAML read
 Reads, edit resolution and reloads can run the same condition again. Keep conditions repeatable.
 Use `config.ConditionFunc` to supply a test evaluator without starting a process.
 
-This replaces the earlier `env`, `cases` and `default` form and removes `Options.LookupEnv`.
-Environment overrides for ordinary settings still use `EnvBinding`.
+Environment overrides for ordinary settings use `EnvBinding`.
 
 ### Stop detached jobs on Linux
 
@@ -430,8 +429,6 @@ passes this clock to a [cgroup shell](#stop-detached-jobs-on-linux) without its 
 `config.tree.loaded` measures the time between two readings, including reference resolution.
 Use a mock clock for deterministic durations. Shell timeouts, the cleanup time limit and watch
 debounce continue to run even when that clock is frozen.
-
-The logging interface is `Loggerx`. `Logger` remains a deprecated alias.
 
 ## Watching
 

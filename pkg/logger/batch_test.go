@@ -28,11 +28,11 @@ func (w *outputWrites) Write(p []byte) (int, error) {
 func TestEndToEndBatchAcrossChildren(t *testing.T) {
 	for _, test := range []struct {
 		name string
-		cfg  logger.Config
+		cfg  logger.Options
 	}{
-		{"JSON", logger.Config{}},
-		{"text", logger.Config{OverrideSettings: logger.Settings{Format: logger.FormatText}}},
-		{"custom", logger.Config{Dependencies: logger.Dependencies{Formatter: lineFormat{}, Transform: redactor{}}}},
+		{"JSON", logger.Options{}},
+		{"text", logger.Options{OverrideSettings: logger.Settings{Format: logger.FormatText}}},
+		{"custom", logger.Options{Dependencies: logger.Dependencies{Formatter: lineFormat{}, Transform: redactor{}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var out outputWrites
@@ -70,7 +70,7 @@ func TestEndToEndBatchAcrossChildren(t *testing.T) {
 func TestEndToEndBatchDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out outputWrites
-		log := newLogger(t, logger.Config{
+		log := newLogger(t, logger.Options{
 			OverrideSettings: logger.Settings{BatchSize: 3, FlushInterval: time.Second},
 			Dependencies:     logger.Dependencies{Output: &out},
 		})
@@ -108,7 +108,7 @@ func TestEndToEndBatchDeadline(t *testing.T) {
 
 func TestEndToEndBatchByteLimit(t *testing.T) {
 	var out outputWrites
-	log := newLogger(t, logger.Config{
+	log := newLogger(t, logger.Options{
 		OverrideSettings: logger.Settings{BatchSize: 1000000},
 		Dependencies:     logger.Dependencies{Output: &out},
 	})
@@ -136,7 +136,7 @@ func TestEndToEndBatchByteLimit(t *testing.T) {
 func TestEndToEndBatchFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var failures []error
-		log := newLogger(t, logger.Config{
+		log := newLogger(t, logger.Options{
 			OverrideSettings: logger.Settings{BatchSize: 2, FlushInterval: time.Second},
 			Dependencies:     logger.Dependencies{Output: failingWriter{}, OnError: func(err error) { failures = append(failures, err) }},
 		})
@@ -165,7 +165,7 @@ func TestEndToEndBatchFailures(t *testing.T) {
 
 func TestEndToEndConcurrentFlush(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{
+	log := newLogger(t, logger.Options{
 		OverrideSettings: logger.Settings{BatchSize: 7, FlushInterval: time.Millisecond},
 		Dependencies:     logger.Dependencies{Output: &out},
 	})
@@ -205,7 +205,7 @@ func TestEndToEndBatchOptions(t *testing.T) {
 		}
 	}
 	var out outputWrites
-	log := newLogger(t, logger.Config{
+	log := newLogger(t, logger.Options{
 		OverrideSettings: logger.Settings{BatchSize: 1},
 		Dependencies:     logger.Dependencies{Output: &out},
 	})

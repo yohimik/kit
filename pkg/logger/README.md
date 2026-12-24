@@ -4,7 +4,7 @@ Write structured events to an `io.Writer`. Import `github.com/yohimik/kit/pkg/lo
 The zero `logger.Options` writes JSON at info and above to standard error.
 Put level, format, stack and batch settings in `OverrideSettings`. Pass the output, clock,
 formatter, transform and error handler through `Dependencies`. The constructor fills missing
-dependencies on its own copy of the options. `logger.Config` remains an alias for `logger.Options`.
+dependencies on its own copy of the options.
 
 ```go
 log, err := logger.New(logger.Options{

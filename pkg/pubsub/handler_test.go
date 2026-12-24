@@ -38,7 +38,7 @@ func TestEndToEndInjectHandlers(t *testing.T) {
 	var dynamic pubsub.Dynamicx = pubsub.NewDynamic(pubsub.DynamicOptions{})
 	var empty *recorder
 	var nilFunc pubsub.HandlerFunc
-	for _, invalid := range []pubsub.Handler{empty, nilFunc} {
+	for _, invalid := range []pubsub.Handlerx{empty, nilFunc} {
 		if fixed.RegisterHandler(invalid) || dynamic.RegisterHandler(invalid).Unsubscribe() {
 			t.Fatal("accepted a typed nil handler")
 		}
@@ -76,7 +76,7 @@ func TestEndToEndPoolHandlerIdentity(t *testing.T) {
 		ctx := t.Context()
 		var empty *recorder
 		var nilFunc pubsub.HandlerFunc
-		for _, invalid := range []pubsub.Handler{empty, nilFunc, valueHandler{[]int{1}}, valueHandler{math.NaN()}} {
+		for _, invalid := range []pubsub.Handlerx{empty, nilFunc, valueHandler{[]int{1}}, valueHandler{math.NaN()}} {
 			if pool.Subscribe("key", invalid) || pool.Unsubscribe("key", invalid) {
 				t.Fatal("accepted an unidentifiable handler")
 			}
@@ -84,12 +84,12 @@ func TestEndToEndPoolHandlerIdentity(t *testing.T) {
 		first, second := &recorder{result: ctx}, &recorder{result: ctx}
 		saved := customFunc(func(ctx context.Context) (context.Context, error) { return ctx, errors.New("removed") })
 		for _, key := range []any{"key", 42, [1]int{7}} {
-			for _, handler := range []pubsub.Handler{first, passContext, second, saved, valueHandler{"drop"}, valueHandler{"keep"}} {
+			for _, handler := range []pubsub.Handlerx{first, passContext, second, saved, valueHandler{"drop"}, valueHandler{"keep"}} {
 				if !pool.Subscribe(key, handler) {
 					t.Fatalf("rejected %T", handler)
 				}
 			}
-			for _, handler := range []pubsub.Handler{second, saved, valueHandler{"drop"}, passContext} {
+			for _, handler := range []pubsub.Handlerx{second, saved, valueHandler{"drop"}, passContext} {
 				if !pool.Unsubscribe(key, handler) || pool.Unsubscribe(key, handler) {
 					t.Fatalf("incorrect removal for %T", handler)
 				}
@@ -108,7 +108,7 @@ func TestEndToEndPoolHandlerIdentity(t *testing.T) {
 }
 
 func TestEndToEndHandlerFunc(t *testing.T) {
-	var handler pubsub.Handler = passContext
+	var handler pubsub.Handlerx = passContext
 	ctx := t.Context()
 	if result, err := handler.Handle(ctx); result != ctx || err != nil {
 		t.Fatalf("function adapter returned (%v, %v)", result, err)

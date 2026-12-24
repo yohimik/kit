@@ -447,7 +447,7 @@ func TestEndToEndFlushOnShutdown(t *testing.T) {
 func TestEndToEndInheritedBatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out bytes.Buffer
-		log, err := logger.New(logger.Config{
+		log, err := logger.New(logger.Options{
 			OverrideSettings: logger.Settings{BatchSize: 10},
 			Dependencies:     logger.Dependencies{Output: &out},
 		})

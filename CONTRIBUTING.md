@@ -173,7 +173,7 @@ Document each exception and its reason on the declaration. Use `//namingcheck:ex
 its doc comment, as in [config/log.go](pkg/config/log.go). Valid reasons include a method required
 by an external contract such as `sort.Interface`, a method fixed by a cross-package interface, or a
 deprecated alias or forwarder preserving a published API. Keep compatibility declarations together
-where the package already does so, as in [config/compatibility.go](pkg/config/compatibility.go).
+in one file of the package.
 For a temporary exception, begin the reason with `pending` and identify the review responsible for
 the rename.
 

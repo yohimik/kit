@@ -61,7 +61,7 @@ func (index *eventIndex[K]) lookup(hash uint64, key K) handlerList {
 	return nil
 }
 
-func (index *eventIndex[K]) add(hash uint64, key K, handler Handler) {
+func (index *eventIndex[K]) add(hash uint64, key K, handler Handlerx) {
 	shard := &index[hash&shardMask]
 	shard.mu.Lock()
 	defer shard.mu.Unlock()
@@ -88,7 +88,7 @@ func (index *eventIndex[K]) add(hash uint64, key K, handler Handler) {
 	head.Store(entry)
 }
 
-func (index *eventIndex[K]) remove(hash uint64, key K, handler Handler) bool {
+func (index *eventIndex[K]) remove(hash uint64, key K, handler Handlerx) bool {
 	shard := &index[hash&shardMask]
 	shard.mu.Lock()
 	defer shard.mu.Unlock()

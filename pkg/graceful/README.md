@@ -37,8 +37,6 @@ s.Wait()
 - Use `WatchSoftShutdown()` and `WatchHardShutdown()` to wait on channels. Each channel closes when its stage fires, before the queued handlers finish.
 
 Each stage uses a [static pubsub event](../pubsub) for its queued handlers.
-When migrating from the earlier development API, replace each `Soft(fn)` or `Hard(fn)` call with a registration.
-Use the watch methods for the previous no-argument channel calls.
 
 Signals can coalesce. Keep a cleanup deadline in case a second request never arrives.
 The library never calls `os.Exit`.

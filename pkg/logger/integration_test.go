@@ -20,7 +20,7 @@ import (
 	"github.com/yohimik/kit/pkg/logger"
 )
 
-func newLogger(t testing.TB, cfg logger.Config) *logger.Logger {
+func newLogger(t testing.TB, cfg logger.Options) *logger.Logger {
 	t.Helper()
 	log, err := logger.New(cfg)
 	if err != nil {
@@ -73,7 +73,7 @@ func TestEndToEndOptionsReuse(t *testing.T) {
 func TestEndToEndJSON(t *testing.T) {
 	var output bytes.Buffer
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	log := newLogger(t, logger.Config{
+	log := newLogger(t, logger.Options{
 		Dependencies: logger.Dependencies{Output: &output, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
 	})
 	log.Debug("ignored")
@@ -110,7 +110,7 @@ func TestEndToEndThresholds(t *testing.T) {
 		t.Run(minimum.String(), func(t *testing.T) {
 			var out bytes.Buffer
 			source := new(countingClock)
-			log := newLogger(t, logger.Config{
+			log := newLogger(t, logger.Options{
 				OverrideSettings: logger.Settings{Format: logger.FormatJSON, Level: minimum},
 				Dependencies:     logger.Dependencies{Output: &out, Clock: source},
 			})
@@ -139,7 +139,7 @@ func TestEndToEndThresholds(t *testing.T) {
 
 func TestEndToEndText(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{
+	log := newLogger(t, logger.Options{
 		OverrideSettings: logger.Settings{Format: logger.FormatText},
 		Dependencies:     logger.Dependencies{Output: &out},
 	})
@@ -153,7 +153,7 @@ func TestEndToEndText(t *testing.T) {
 
 func TestEndToEndChildren(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out}})
+	log := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &out}})
 	fields := []logger.Field{logger.Str("name", "parent")}
 	parent := log.With(fields...)
 	fields[0] = logger.Str("name", "changed")
@@ -173,7 +173,7 @@ func TestEndToEndChildren(t *testing.T) {
 
 func TestEndToEndChildrenWithoutBackend(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out}})
+	log := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &out}})
 	var missing *logger.Logger
 	nop := logger.Nop()
 	for _, tc := range []struct {
@@ -219,7 +219,7 @@ func (f lineFormat) Format(r logger.Record) ([]byte, error) {
 
 func TestEndToEndTransformAndFormat(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{
+	log := newLogger(t, logger.Options{
 		Dependencies: logger.Dependencies{Output: &out, Formatter: lineFormat{}, Transform: redactor{}},
 	})
 	fields := []logger.Field{logger.Str("token", "original")}
@@ -238,16 +238,16 @@ func TestEndToEndFailures(t *testing.T) {
 	failure := errors.New("output failed")
 	for _, test := range []struct {
 		name string
-		cfg  logger.Config
+		cfg  logger.Options
 		want error
 	}{
-		{"JSON", logger.Config{Dependencies: logger.Dependencies{Output: failingWriter{failure}}}, failure},
-		{"text", logger.Config{
+		{"JSON", logger.Options{Dependencies: logger.Dependencies{Output: failingWriter{failure}}}, failure},
+		{"text", logger.Options{
 			OverrideSettings: logger.Settings{Format: logger.FormatText},
 			Dependencies:     logger.Dependencies{Output: failingWriter{failure}},
 		}, failure},
-		{"short", logger.Config{Dependencies: logger.Dependencies{Output: failingWriter{}}}, io.ErrShortWrite},
-		{"formatter", logger.Config{Dependencies: logger.Dependencies{Formatter: lineFormat{failure}}}, failure},
+		{"short", logger.Options{Dependencies: logger.Dependencies{Output: failingWriter{}}}, io.ErrShortWrite},
+		{"formatter", logger.Options{Dependencies: logger.Dependencies{Formatter: lineFormat{failure}}}, failure},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -319,7 +319,7 @@ func TestEndToEndDefaultRootLogger(t *testing.T) {
 
 func TestEndToEndConcurrentChildren(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out, Transform: redactor{}}}).With(logger.Str("token", "secret"))
+	log := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &out, Transform: redactor{}}}).With(logger.Str("token", "secret"))
 	const workers = 32
 	var group sync.WaitGroup
 	for i := range workers {
@@ -339,7 +339,7 @@ func TestEndToEndConcurrentChildren(t *testing.T) {
 }
 
 func TestEndToEndInvalidConfig(t *testing.T) {
-	for _, cfg := range []logger.Config{
+	for _, cfg := range []logger.Options{
 		{OverrideSettings: logger.Settings{Level: logger.LevelTrace - 1}},
 		{OverrideSettings: logger.Settings{Level: logger.LevelDisabled + 1}},
 		{OverrideSettings: logger.Settings{Format: "unknown"}},
@@ -356,7 +356,7 @@ func TestEndToEndInvalidConfig(t *testing.T) {
 
 func TestEndToEndTypedNilError(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{Dependencies: logger.Dependencies{Output: &out}})
+	log := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &out}})
 	var err *os.PathError
 	log.Error("typed nil", logger.Err(err))
 	events := readEvents(t, &out)
@@ -367,7 +367,7 @@ func TestEndToEndTypedNilError(t *testing.T) {
 
 func TestEndToEndSingleTextLine(t *testing.T) {
 	var out bytes.Buffer
-	log := newLogger(t, logger.Config{
+	log := newLogger(t, logger.Options{
 		OverrideSettings: logger.Settings{Format: logger.FormatText},
 		Dependencies:     logger.Dependencies{Output: &out},
 	})
@@ -395,7 +395,7 @@ func TestEndToEndWriteErrorUnlocksOutput(t *testing.T) {
 		t.Run(string(format), func(t *testing.T) {
 			var out retryWriter
 			var log *logger.Logger
-			log = newLogger(t, logger.Config{
+			log = newLogger(t, logger.Options{
 				OverrideSettings: logger.Settings{Format: format},
 				Dependencies:     logger.Dependencies{Output: &out, OnError: func(error) { log.Warn("recovered") }},
 			})
@@ -426,7 +426,7 @@ func TestEndToEndDefaultErrorReport(t *testing.T) {
 	original := os.Stderr
 	os.Stderr = file
 	defer func() { os.Stderr = original }()
-	log := newLogger(t, logger.Config{
+	log := newLogger(t, logger.Options{
 		Dependencies: logger.Dependencies{Output: failingWriter{errors.New("private output details")}},
 	})
 	log.Info("private message")

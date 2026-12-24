@@ -80,9 +80,6 @@ type Dependencies struct {
 	OnError   func(error)
 }
 
-// Config is the original name for Options.
-type Config = Options
-
 // New validates the settings and fills missing dependencies. The caller owns the output.
 func New(opts Options) (*Logger, error) {
 	if err := opts.OverrideSettings.validate(); err != nil {

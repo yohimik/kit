@@ -19,7 +19,7 @@ type DynamicPool struct {
 }
 
 // Subscribe appends handler to event. Invalid keys and unidentifiable handlers return false.
-func (p *DynamicPool) Subscribe(event any, handler Handler) bool {
+func (p *DynamicPool) Subscribe(event any, handler Handlerx) bool {
 	if !isIdentifiableHandler(handler) {
 		return registrationRejected
 	}
@@ -39,7 +39,7 @@ func (p *DynamicPool) Subscribe(event any, handler Handler) bool {
 
 // Unsubscribe removes the first matching registration from future triggers.
 // Use the same object or saved function value as Subscribe.
-func (p *DynamicPool) Unsubscribe(event any, handler Handler) bool {
+func (p *DynamicPool) Unsubscribe(event any, handler Handlerx) bool {
 	if !isIdentifiableHandler(handler) {
 		return subscriptionInactive
 	}
@@ -77,7 +77,7 @@ func (p *DynamicPool) Trigger(ctx context.Context, event any) (context.Context, 
 
 // Keep arbitrary keys in sync.Map. Hashing an interface with maphash.Comparable
 // would force variable keys to escape even on the int and string paths.
-func (p *DynamicPool) addOther(event any, handler Handler) {
+func (p *DynamicPool) addOther(event any, handler Handlerx) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if list, found := p.events.Load(event); found {
@@ -87,7 +87,7 @@ func (p *DynamicPool) addOther(event any, handler Handler) {
 	p.events.Store(event, newSingleHandler(p.bindings.bind(handler)))
 }
 
-func (p *DynamicPool) removeOther(event any, handler Handler) bool {
+func (p *DynamicPool) removeOther(event any, handler Handlerx) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	value, found := p.events.Load(event)

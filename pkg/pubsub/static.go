@@ -26,7 +26,7 @@ type Static struct {
 
 // RegisterHandler adds a handler and reports whether it was accepted.
 // Nil handlers and registrations after the first trigger are rejected.
-func (s *Static) RegisterHandler(handler Handler) bool {
+func (s *Static) RegisterHandler(handler Handlerx) bool {
 	if isNilHandler(handler) {
 		return registrationRejected
 	}

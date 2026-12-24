@@ -106,7 +106,7 @@ type StaticPool struct {
 
 // Subscribe appends handler to event before the pool freezes. It returns
 // false for an invalid key, an unidentifiable handler or a frozen pool.
-func (p *StaticPool) Subscribe(event any, handler Handler) bool {
+func (p *StaticPool) Subscribe(event any, handler Handlerx) bool {
 	if !isIdentifiableHandler(handler) || !isValidEvent(event) {
 		return registrationRejected
 	}
@@ -129,7 +129,7 @@ func (p *StaticPool) Subscribe(event any, handler Handler) bool {
 
 // Unsubscribe removes the first matching registration before the pool freezes.
 // Use the same object or saved function value as Subscribe.
-func (p *StaticPool) Unsubscribe(event any, handler Handler) bool {
+func (p *StaticPool) Unsubscribe(event any, handler Handlerx) bool {
 	if !isIdentifiableHandler(handler) || !isValidEvent(event) {
 		return subscriptionInactive
 	}

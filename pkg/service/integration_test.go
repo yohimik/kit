@@ -71,7 +71,7 @@ func TestEndToEndDefaults(t *testing.T) {
 func TestEndToEndSettingsAndLogs(t *testing.T) {
 	var out bytes.Buffer
 	source := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0).UTC()})
-	log, err := logger.New(logger.Config{
+	log, err := logger.New(logger.Options{
 		OverrideSettings: logger.Settings{Level: logger.LevelTrace},
 		Dependencies:     logger.Dependencies{Output: &out, Clock: source},
 	})
@@ -143,7 +143,7 @@ func TestEndToEndSettingsAndLogs(t *testing.T) {
 
 func TestEndToEndExplicitLogger(t *testing.T) {
 	var out bytes.Buffer
-	log, err := logger.New(logger.Config{
+	log, err := logger.New(logger.Options{
 		OverrideSettings: logger.Settings{Level: logger.LevelInfo},
 		Dependencies:     logger.Dependencies{Output: &out},
 	})
@@ -280,7 +280,7 @@ func TestEndToEndBackToBackSignals(t *testing.T) {
 
 func TestEndToEndInheritedConfigLogger(t *testing.T) {
 	var out bytes.Buffer
-	log, err := logger.New(logger.Config{Dependencies: logger.Dependencies{Output: &out}})
+	log, err := logger.New(logger.Options{Dependencies: logger.Dependencies{Output: &out}})
 	if err != nil {
 		t.Fatal(err)
 	}
