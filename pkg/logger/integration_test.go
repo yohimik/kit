@@ -96,6 +96,57 @@ func TestEndToEndJSON(t *testing.T) {
 	}
 }
 
+func TestEndToEndListAndByteFields(t *testing.T) {
+	digest := []byte{0xde, 0xad, 0xbe, 0xef}
+	fields := []logger.Field{
+		logger.Strs("tags", []string{"a b", "c"}), logger.Strs("none", nil),
+		logger.Bytes("body", []byte("ok \"go\"")), logger.Hex("digest", digest), logger.Hex("empty", nil),
+		logger.NamedErr("cause", errors.New("refused")), logger.NamedErr("missing", nil),
+	}
+	var output bytes.Buffer
+	log := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &output}})
+	log.Error("failed", fields...)
+	want := map[string]any{
+		"level": "error", "message": "failed", "tags": []any{"a b", "c"}, "none": []any{},
+		"body": "ok \"go\"", "digest": "deadbeef", "empty": "", "cause": "refused", "missing": nil,
+	}
+	got := readEvents(t, &output)[0]
+	delete(got, "time")
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("event = %#v, want %#v", got, want)
+	}
+
+	var text bytes.Buffer
+	plain := newLogger(t, logger.Options{
+		OverrideSettings: logger.Settings{Format: logger.FormatText},
+		Dependencies:     logger.Dependencies{Output: &text},
+	})
+	plain.Info("done", fields...)
+	for _, part := range []string{`tags="[a b c]"`, `body="ok \"go\""`, "digest=deadbeef", "cause=refused"} {
+		if !strings.Contains(text.String(), part) {
+			t.Fatalf("missing %q in %q", part, text.String())
+		}
+	}
+	if value, isHex := logger.Hex("digest", digest).Value.(logger.HexBytes); !isHex || value.String() != "deadbeef" {
+		t.Fatalf("another backend cannot read the hex value %v", value)
+	}
+}
+
+func TestEndToEndGuardedFields(t *testing.T) {
+	var output bytes.Buffer
+	log := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &output}})
+	var renders int
+	render := func() string { renders++; return "large" }
+	for _, level := range []logger.Level{logger.LevelDebug, logger.LevelInfo} {
+		if log.IsEnabled(level) {
+			log.Log(level, "state", logger.Str("dump", render()))
+		}
+	}
+	if renders != 1 || strings.Count(output.String(), `"dump":"large"`) != 1 {
+		t.Fatalf("rendered %d times for %q", renders, output.String())
+	}
+}
+
 type countingClock struct {
 	reads atomic.Int64
 }

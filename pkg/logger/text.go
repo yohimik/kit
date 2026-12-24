@@ -20,13 +20,21 @@ func newTextEncoder(out *recorder) func(Record) {
 		}
 		record.visitFields(func(field Field) {
 			if field.Key != slog.MessageKey {
-				entry.AddAttrs(slog.Any(field.Key, field.Value))
+				entry.AddAttrs(newTextField(field))
 			}
 		})
 		if err := handler.Handle(context.Background(), entry); err != nil {
 			out.opts.Dependencies.OnError(err)
 		}
 	}
+}
+
+// The text handler would print the raw bytes of a named byte slice.
+func newTextField(field Field) slog.Attr {
+	if digest, isHex := field.Value.(HexBytes); isHex {
+		return slog.String(field.Key, digest.String())
+	}
+	return slog.Any(field.Key, field.Value)
 }
 
 func newTextAttribute(layout string) func([]string, slog.Attr) slog.Attr {

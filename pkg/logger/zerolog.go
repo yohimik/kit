@@ -63,6 +63,12 @@ func appendValue(event *zerolog.Event, field Field) {
 		event.Dur(field.Key, value)
 	case error:
 		event.AnErr(field.Key, value)
+	case []string:
+		event.Strs(field.Key, value)
+	case []byte:
+		event.Bytes(field.Key, value)
+	case HexBytes:
+		event.Hex(field.Key, value)
 	default:
 		event.Interface(field.Key, value)
 	}

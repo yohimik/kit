@@ -1,6 +1,9 @@
 package logger
 
-import "time"
+import (
+	"encoding/hex"
+	"time"
+)
 
 const (
 	errorKey        = "error"
@@ -45,6 +48,26 @@ func Duration(key string, value time.Duration) Field { return Field{Key: key, Va
 
 // Err creates an error field with the key "error".
 func Err(err error) Field { return Field{Key: errorKey, Value: err} }
+
+// NamedErr creates an error field under key, for an event carrying several
+// errors. Only Err attaches an automatic stack trace.
+func NamedErr(key string, err error) Field { return Field{Key: key, Value: err} }
+
+// Strs creates a field listing text values. The list is retained, not copied.
+func Strs(key string, values []string) Field { return Field{Key: key, Value: values} }
+
+// Bytes creates a field that writes value as text. The bytes are retained, not copied.
+func Bytes(key string, value []byte) Field { return Field{Key: key, Value: value} }
+
+// Hex creates a field that writes value in lower-case hexadecimal.
+// The bytes are retained, not copied.
+func Hex(key string, value []byte) Field { return Field{Key: key, Value: HexBytes(value)} }
+
+// HexBytes is the value of a Hex field, so another backend can recognize it.
+type HexBytes []byte
+
+// String returns the bytes in lower-case hexadecimal.
+func (b HexBytes) String() string { return hex.EncodeToString(b) }
 
 // Any creates a field for other values.
 func Any(key string, value any) Field { return Field{Key: key, Value: value} }

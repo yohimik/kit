@@ -42,3 +42,20 @@ func ExampleWrap() {
 	log.Warn("retrying")
 	// Output: warn retrying inbox
 }
+
+func ExampleLogger_IsEnabled() {
+	log := logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: console{}}})
+	describe := func() string {
+		fmt.Println("described the queue")
+		return "inbox"
+	}
+	if log.IsEnabled(logger.LevelDebug) {
+		log.Debug("state", logger.Str("queue", describe()))
+	}
+	if log.IsEnabled(logger.LevelWarn) {
+		log.Warn("state", logger.Str("queue", describe()))
+	}
+	// Output:
+	// described the queue
+	// warn state inbox
+}

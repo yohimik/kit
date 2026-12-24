@@ -27,7 +27,16 @@ api.Info("listening", logger.Int("port", 8080))
 
 Levels in increasing order of severity are `trace`, `debug`, `info`, `warn`, `error` and `fatal`.
 Use `Log(level, message, fields...)` when the level varies. `LevelDisabled` turns logging off.
-Check `IsEnabled` before computing expensive fields. Disabled events skip the clock, transform, formatter and writer.
+Disabled events skip the clock, transform, formatter and writer.
+
+Go evaluates field arguments before the call, even for a disabled level. Kit has no lazy field.
+Guard a field that is expensive to build with `IsEnabled`.
+
+```go
+if log.IsEnabled(logger.LevelDebug) {
+    log.Debug("plan ready", logger.Str("plan", plan.Describe()))
+}
+```
 
 ## Log failures
 
@@ -139,6 +148,11 @@ Batch deadlines use Go timers, so a frozen mock or cached timestamp cannot delay
 
 Use `Str`, `Int`, `Int64`, `Uint64`, `Float64`, `Bool`, `Time`, `Duration` and `Err` for common fields.
 `Err` uses the key `error`. JSON durations default to milliseconds. Use `Any` for other values.
+
+- `Strs` writes a list of strings. `Bytes` writes bytes as text. `Hex` writes them in lower-case hexadecimal.
+  These three retain the slice and allocate one slice header for each field. Other typed fields allocate nothing.
+- `NamedErr` writes an error under another key, for an event with several errors. Only `Err` adds a `stack` field.
+- A backend of your own receives a `Hex` value as `logger.HexBytes` and can call its `String` method.
 Keep credentials, raw flag values and private error details out of events.
 
 ## Transform or format an event
