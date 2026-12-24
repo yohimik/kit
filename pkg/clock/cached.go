@@ -3,7 +3,7 @@ package clock
 import (
 	"context"
 	"fmt"
-	"sync"
+	"runtime"
 	"sync/atomic"
 	"time"
 )
@@ -21,6 +21,8 @@ const (
 	yearOneToUnixSeconds = 62_135_596_800
 	epochOffsetSeconds   = int64(yearOneToUnixSeconds & maxPackedSeconds)
 
+	writerBit           = 1
+	generationStep      = 2
 	uninitializedSample = 0
 	firstSample         = 1
 	expiredSample       = ^uint64(0)
@@ -38,13 +40,14 @@ type Cachedx interface {
 // Use NewCached to initialize it. The zero value stays at the Unix epoch.
 // Do not copy a Cached clock.
 type Cached struct {
-	current    atomic.Uint64
-	lastSample time.Time
-	mu         sync.Mutex
-	opts       CachedOptions
-	ctx        context.Context
-	timer      *time.Timer
-	stopClose  func() bool
+	current   atomic.Uint64
+	sequence  atomic.Uint64
+	seconds   atomic.Int64
+	nanos     atomic.Int32
+	opts      CachedOptions
+	done      <-chan struct{}
+	timer     *time.Timer
+	stopClose func() bool
 }
 
 // CachedOptions sets the lifetime of a cached sample.
@@ -61,13 +64,13 @@ func NewCached(ctx context.Context, opts CachedOptions) (*Cached, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	c := &Cached{ctx: ctx, opts: opts}
+	c := &Cached{done: ctx.Done(), opts: opts}
+	c.sequence.Store(writerBit)
 	c.publish(time.Now())
 	// Expiration only invalidates the fast path. An idle cache never rearms itself.
 	c.timer = time.AfterFunc(opts.Interval, c.expire)
-	c.mu.Lock()
 	c.stopClose = context.AfterFunc(ctx, c.Close)
-	c.mu.Unlock()
+	c.sequence.Store(generationStep)
 	return c, nil
 }
 
@@ -90,15 +93,17 @@ func (c *Cached) read(unix func(int64, int64) time.Time, refresh func(*Cached) t
 
 // Add one to reserve zero for an uninitialized cache. After subtracting
 // one, all three markers have invalid nanoseconds and take the slow path.
-// The mutex protects lastSample once the cache is shared.
+// A single writer publishes the full sample before the packed fast path.
 func (c *Cached) publish(sample time.Time) {
-	c.lastSample = sample.Round(zeroDuration)
-	seconds := uint64(sample.Unix() + epochOffsetSeconds)
-	if seconds > maxPackedSeconds {
+	seconds, nanos := sample.Unix(), sample.Nanosecond()
+	c.seconds.Store(seconds)
+	c.nanos.Store(int32(nanos))
+	offset := uint64(seconds + epochOffsetSeconds)
+	if offset > maxPackedSeconds {
 		c.current.Store(extendedSample)
 		return
 	}
-	packed := seconds<<nanosecondBits | uint64(sample.Nanosecond())
+	packed := offset<<nanosecondBits | uint64(nanos)
 	c.current.Store(packed + firstSample)
 }
 
@@ -106,35 +111,77 @@ func (c *Cached) expire() {
 	c.current.Store(expiredSample)
 }
 
+// Even generations identify stable samples. One caller claims an odd
+// generation to refresh or close. Readers accept the two atomic components
+// only if both belong to the same stable generation.
 func (c *Cached) refresh() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	sample := c.current.Load()
-	if sample == uninitializedSample {
-		return time.Unix(unixEpochSeconds, zeroDuration)
+	for {
+		generation := c.sequence.Load()
+		if generation&writerBit == writerBit {
+			runtime.Gosched()
+			continue
+		}
+		switch c.current.Load() {
+		case uninitializedSample:
+			return time.Unix(unixEpochSeconds, zeroDuration)
+		case expiredSample:
+			if c.sequence.CompareAndSwap(generation, generation+writerBit) {
+				sample := c.renew()
+				c.sequence.Store(generation + generationStep)
+				return sample
+			}
+		default:
+			sample := c.snapshot()
+			if c.sequence.Load() == generation {
+				return sample
+			}
+		}
 	}
-	if sample != expiredSample {
-		return c.lastSample
+}
+
+func (c *Cached) snapshot() time.Time {
+	return time.Unix(c.seconds.Load(), int64(c.nanos.Load()))
+}
+
+func (c *Cached) renew() time.Time {
+	if c.timer != nil {
+		select {
+		case <-c.done:
+			// Cancellation can precede the Close callback.
+		default:
+			sample := time.Now()
+			c.publish(sample)
+			c.timer.Reset(c.opts.Interval)
+			return sample.Round(zeroDuration)
+		}
 	}
-	if c.timer == nil || c.ctx.Err() != nil {
-		c.publish(c.lastSample)
-		return c.lastSample
-	}
-	c.publish(time.Now())
-	c.timer.Reset(c.opts.Interval)
-	return c.lastSample
+	// A timer callback may have invalidated the frozen sample after Close.
+	sample := c.snapshot()
+	c.publish(sample)
+	return sample
 }
 
 // Close freezes the last sample. Concurrent and repeated calls are safe.
 func (c *Cached) Close() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.timer != nil {
-		c.stopClose()
-		c.stopClose = nil
-		c.timer.Stop()
-		c.timer = nil
-		c.ctx = nil
-		c.publish(c.lastSample)
+	for {
+		generation := c.sequence.Load()
+		if generation&writerBit == writerBit || !c.sequence.CompareAndSwap(generation, generation+writerBit) {
+			runtime.Gosched()
+			continue
+		}
+		stop := c.stopClose
+		if c.timer != nil {
+			c.timer.Stop()
+			c.timer = nil
+			c.stopClose = nil
+			c.done = nil
+			c.publish(c.snapshot())
+		}
+		c.sequence.Store(generation + generationStep)
+		// Detaching can call into a caller-provided context.
+		if stop != nil {
+			stop()
+		}
+		return
 	}
 }

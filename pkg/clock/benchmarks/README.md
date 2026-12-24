@@ -81,6 +81,38 @@ In the Docker package benchmark, the refresh median was 65.76 ns/op,
 The [allocation test](../alloc_test.go) also exercises 1,000 actual timer expirations using virtual time
 and checks that every read observes the new timestamp.
 
+## Sequence counter and concurrent refresh
+
+The sequence counter coordinates writers and validates timestamps outside the packed range.
+Ordinary cached reads still use one atomic load. Compare the mutex in `0c325c9` (cache blob `e3f7bf4`)
+with the sequence counter (cache blob `0aa412a`). Both binaries used the same
+[additional benchmarks](../sequence_bench_test.go) at blob `c3e8375`.
+
+The table gives median ns/op over six pairs of 250 ms runs with Go 1.27.5, macOS arm64, Apple M5.
+Each implementation ran first in three pairs. Parallel rows measure elapsed time divided by total
+operations across ten workers. A parallel value below one nanosecond describes aggregate throughput.
+All reads and refreshes reported 0 B/op and 0 allocs/op.
+
+| Operation | Mutex | Sequence counter |
+| --- | ---: | ---: |
+| Serial cached read through `Clockx` | 1.693 | 1.694 |
+| Parallel cached read through `*Cached` | 0.0893 | 0.0895 |
+| Parallel cached read through `Clockx` | 0.2237 | 0.2195 |
+| Serial extended timestamp | 4.945 | 2.060 |
+| Parallel extended timestamp | 71.015 | 0.285 |
+| Forced expiry and refresh | 52.06 | 51.07 |
+| Parallel expiry and read | 165.65 | 79.80 |
+| Create and close | 195.25 | 191.95 |
+
+The extended timestamp is one second before the packed range with 123456789 nanoseconds.
+Each parallel expiry operation marks the sample expired and calls `Now`. Overlapping expirations can
+share one refresh. Creating and closing a cache took six allocations in both versions, with 352 B/op
+for the mutex and 336 B/op for the sequence counter.
+
+```sh
+go test ./pkg/clock -run '^$' -bench 'Benchmark(Cached|ParallelCached|ParallelClockx)|BenchmarkNow/Cached' -benchmem -benchtime=250ms -count=6 -cpu=10
+```
+
 ## Exact reads over a longer interval
 
 The following exact-read measurements predate the change to cache refresh. The system clock is unchanged.

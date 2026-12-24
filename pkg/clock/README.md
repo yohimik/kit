@@ -52,9 +52,13 @@ The first sample is available immediately. The interval must be positive. An alr
 One short timer callback marks the sample as expired. The next `Now` reads the wall clock and starts a new interval.
 Concurrent readers share the refresh. Both fresh reads and refreshes are allocation-free after construction.
 
-The cache publishes seconds and nanoseconds together in one atomic word. A fresh read takes one atomic
-load for timestamps in a 34-bit window from March 1634 to August 2178. Outside that range, readers use
-the same lock as the refresher to preserve the full timestamp. The zero value stays at the Unix epoch.
+A fresh read takes one atomic load for timestamps in a 34-bit window from March 1634 to August 2178.
+The cache packs seconds and nanoseconds into the same word. The zero value stays at the Unix epoch.
+
+A sequence counter coordinates refresh and shutdown. One caller claims an odd generation with compare-and-swap,
+updates the sample and timer, then publishes the next even generation. Outside the packed range, readers
+accept the separate seconds and nanoseconds only when both reads belong to the same even generation.
+Readers that need a refresh or an extended timestamp yield while a writer owns the sample.
 
 There is no dedicated goroutine per cache. An idle cache keeps its last sample until the next read.
 A delayed timer callback can extend the interval. Samples are in local time and have no monotonic reading.
@@ -65,7 +69,8 @@ Closing an idle cache freezes the last sample, even if the interval has elapsed.
 ## Performance
 
 Run the package benchmarks and [clock comparisons](benchmarks) from the repository root.
-`BenchmarkCachedRefresh` forces expiry on every operation. The [allocation test](alloc_test.go)
+`BenchmarkCachedRefresh` forces expiry on every operation. The [concurrency benchmarks](sequence_bench_test.go)
+cover simultaneous expirations and timestamps outside the packed range. The [allocation test](alloc_test.go)
 advances virtual time to exercise the timer and the first read after each expiry.
 
 ```sh
