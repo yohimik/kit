@@ -221,3 +221,37 @@ func TestEndToEndCustomParserIsolation(t *testing.T) {
 		t.Fatalf("shared parser state changed: %+v, %s", cfg, extra)
 	}
 }
+
+func TestEndToEndNonASCIIKeys(t *testing.T) {
+	dir := t.TempDir()
+	l := NewLoader(Options{})
+	read := func(body string) map[string]any {
+		t.Helper()
+		settings, _, err := l.ReadSettings(t.Context(), writeFile(t, fileFixture{dir: dir, name: "app.json", body: body}), Sources{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings
+	}
+	var sigma, chinese, dotless, dotted, kelvin string
+	fields := Fields{"σ": String(&sigma), "中文": String(&chinese), "ı": String(&dotless), "i": String(&dotted), "k": String(&kelvin)}
+	if err := DecodeObject(read(`{"Σ":"sigma","中文":"zh","ı":"dotless","i":"dotted","K":"kelvin"}`), "", fields); err != nil {
+		t.Fatal(err)
+	}
+	if sigma != "sigma" || chinese != "zh" || dotless != "dotless" || dotted != "dotted" || kelvin != "kelvin" {
+		t.Fatalf("decoded %q %q %q %q %q", sigma, chinese, dotless, dotted, kelvin)
+	}
+	if err := DecodeObject(read(`{"ς":"final","\u212a":"sign"}`), "", fields); err != nil || sigma != "final" || kelvin != "sign" {
+		t.Fatalf("final sigma and Kelvin sign decoded to %q %q, %v", sigma, kelvin, err)
+	}
+	for _, body := range []string{`{"Σ":"1","σ":"2"}`, `{"σ":"1","ς":"2"}`, `{"K":"1","k":"2"}`} {
+		if err := DecodeObject(read(body), "", fields); !errors.Is(err, ErrFoldCollision) {
+			t.Errorf("%s decoded with %v", body, err)
+		}
+	}
+	var cfg appConfig
+	body := `{"env":{"a":"1","b":"2","c":"3","d":"4","e":"5","f":"6","g":"7","Σ":"8","ı":"9","i":"10"}}`
+	if err := DecodeObject(read(body), "", appFields(&cfg)); err != nil || len(cfg.Env) != 10 || cfg.Env["Σ"] != "8" || cfg.Env["ı"] != "9" {
+		t.Fatalf("wide object decoded to %v, %v", cfg.Env, err)
+	}
+}

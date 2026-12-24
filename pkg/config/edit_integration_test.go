@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -487,4 +488,256 @@ func TestEndToEndYAMLEditTargets(t *testing.T) {
 			t.Fatalf("whole document %q resolved to %q, %q, %v", body, owner, rest, err)
 		}
 	}
+}
+
+func TestEndToEndEditRefusedTargets(t *testing.T) {
+	const body = `{"name":"old"}`
+	for _, tc := range []struct {
+		name, diagnostic string
+		arrange          func(t *testing.T, path string)
+	}{
+		{"symlink", "symbolic link", func(t *testing.T, path string) {
+			linkTarget := writeFile(t, fileFixture{dir: filepath.Dir(path), name: "real.json", body: body})
+			if err := os.Symlink(linkTarget, path); err != nil {
+				t.Skipf("symbolic links are unavailable: %v", err)
+			}
+		}},
+		{"directory", "non-regular", func(t *testing.T, path string) {
+			if err := os.Mkdir(path, fixtureDirectoryMode); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"oversized", "larger than", func(t *testing.T, path string) {
+			writeFile(t, fileFixture{dir: filepath.Dir(path), name: filepath.Base(path), body: strings.Repeat(" ", maxEditBytes) + body})
+		}},
+		{"symlinked backup", "saving backup", func(t *testing.T, path string) {
+			writeFile(t, fileFixture{dir: filepath.Dir(path), name: filepath.Base(path), body: body})
+			other := writeFile(t, fileFixture{dir: filepath.Dir(path), name: "other.json", body: body})
+			if err := os.Symlink(other, path+BackupSuffix); err != nil {
+				t.Skipf("symbolic links are unavailable: %v", err)
+			}
+		}},
+		{"directory backup", "saving backup", func(t *testing.T, path string) {
+			writeFile(t, fileFixture{dir: filepath.Dir(path), name: filepath.Base(path), body: body})
+			if err := os.Mkdir(path+BackupSuffix, fixtureDirectoryMode); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "app.json")
+			tc.arrange(t, path)
+			before := snapshotFiles(t, dir)
+			err := applyEdits(t, path, Edit{KeyPath: []string{"name"}, Value: "new"})
+			if err == nil || !strings.Contains(err.Error(), tc.diagnostic) || !strings.Contains(err.Error(), path) {
+				t.Fatalf("edit returned %v, want %q", err, tc.diagnostic)
+			}
+			if after := snapshotFiles(t, dir); !maps.Equal(before, after) {
+				t.Fatalf("refused edit changed files: %v, want %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
+			}
+		})
+	}
+}
+
+// snapshotFiles maps each entry name in dir to its contents, or to its kind
+// for a directory or link, so a refused edit can be shown to change nothing.
+func snapshotFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			files[entry.Name()] = entry.Type().String()
+			continue
+		}
+		files[entry.Name()] = readBack(t, filepath.Join(dir, entry.Name()))
+	}
+	return files
+}
+
+// preparedHook runs an action when an edit has been rendered but not written.
+type preparedHook struct{ onPrepared func() }
+
+func (preparedHook) Enabled(Level) bool { return true }
+
+func (h preparedHook) Log(_ Level, event string, _ ...Field) {
+	if event == EventEditPrepared {
+		h.onPrepared()
+	}
+}
+
+func TestEndToEndEditTargetChangesWhilePreparing(t *testing.T) {
+	const body = `{"name":"old"}`
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: body})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := ApplyEdits(WithLogger(ctx, preparedHook{onPrepared: cancel}), path, []Edit{{KeyPath: []string{"name"}, Value: "new"}})
+	if !errors.Is(err, context.Canceled) || readBack(t, path) != body {
+		t.Fatalf("canceled after preparing: %v", err)
+	}
+	if _, err := os.Stat(path + BackupSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("backup after cancellation: %v", err)
+	}
+
+	linkTarget := writeFile(t, fileFixture{dir: dir, name: "real.json", body: body})
+	swap := func() {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(linkTarget, path); err != nil {
+			t.Skipf("symbolic links are unavailable: %v", err)
+		}
+	}
+	_, err = PrepareEdits(WithLogger(t.Context(), preparedHook{onPrepared: swap}), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"name"}, Value: "new"}}})
+	if err == nil || !strings.Contains(err.Error(), "symbolic link") || readBack(t, linkTarget) != body {
+		t.Fatalf("target replaced by a link while preparing: %v", err)
+	}
+}
+
+func TestEndToEndCommitRefusesReplacedTarget(t *testing.T) {
+	const body = `{"name":"old"}`
+	for _, tc := range []struct {
+		name, diagnostic string
+		replace          func(t *testing.T, path string)
+	}{
+		{"symlink", "symbolic link", func(t *testing.T, path string) {
+			linkTarget := writeFile(t, fileFixture{dir: filepath.Dir(path), name: "real.json", body: body})
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(linkTarget, path); err != nil {
+				t.Skipf("symbolic links are unavailable: %v", err)
+			}
+		}},
+		{"directory", "non-regular", func(t *testing.T, path string) {
+			if err := errors.Join(os.Remove(path), os.Mkdir(path, fixtureDirectoryMode)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: body})
+			prepared, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"name"}, Value: "new"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.replace(t, path)
+			if err := prepared.Commit(); err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
+				t.Fatalf("commit returned %v, want %q", err, tc.diagnostic)
+			}
+			if _, err := os.Lstat(path + BackupSuffix); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("backup written for a replaced target: %v", err)
+			}
+		})
+	}
+}
+
+func TestEndToEndResolveEditConflicts(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, fileFixture{dir: dir, name: "a.json", body: `{"build":["a"]}`})
+	writeFile(t, fileFixture{dir: dir, name: "b.json", body: `{"build":["b"]}`})
+	for _, tc := range []struct {
+		body  string
+		keys  []string
+		cause error
+		at    string
+	}{
+		{`{"flow":{"$ref":"a.json","publish":["x"]}}`, []string{"flow"}, ErrRefEdit, "flow"},
+		{`{"flow":{"$ref":["a.json","b.json"]}}`, []string{"flow", "build"}, ErrMultiRefEdit, "flow"},
+		{`{"$ref":"a.json","publish":["x"]}`, nil, ErrRefEdit, documentLabel},
+		{`{"$ref":["a.json","b.json"]}`, []string{"build"}, ErrMultiRefEdit, documentLabel},
+	} {
+		path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: tc.body})
+		owner, keys, err := resolveEdit(t, path, tc.keys)
+		var keyErr *KeyError
+		if !errors.Is(err, tc.cause) || !errors.As(err, &keyErr) || keyErr.Key != tc.at || owner != "" || keys != nil {
+			t.Errorf("%s %q resolved to %q %q, %v", tc.body, tc.keys, owner, keys, err)
+		}
+	}
+	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"flow":{"build":["x"]}}`})
+	for _, keyPath := range [][]string{{}, {"flow"}} {
+		if owner, keys, err := resolveEdit(t, path, keyPath); err != nil || owner != path || !slices.Equal(keys, keyPath) {
+			t.Errorf("local %q resolved to %q %q, %v", keyPath, owner, keys, err)
+		}
+	}
+}
+
+func TestEndToEndYAMLReferenceOwnership(t *testing.T) {
+	dir := t.TempDir()
+	target := writeFile(t, fileFixture{dir: dir, name: "flow.yaml", body: "build: [a]\n"})
+	for _, body := range []string{
+		"base: &base {$ref: flow.yaml}\nflow: {<<: *base}\n",
+		"first: &first {name: app}\nbase: &base {$ref: flow.yaml}\nflow: {<<: [*first, *base]}\n",
+	} {
+		path := writeFile(t, fileFixture{dir: dir, name: "app.yaml", body: body})
+		for _, keys := range [][]string{{"flow", "build"}, {"FLOW", "build"}} {
+			if owner, rest, err := resolveEdit(t, path, keys); err != nil || owner != target || !slices.Equal(rest, []string{"build"}) {
+				t.Errorf("%q %q resolved to %q %q, %v", body, keys, owner, rest, err)
+			}
+		}
+	}
+	path := writeFile(t, fileFixture{dir: dir, name: "app.toml", body: "[flow]\n\"$ref\" = \"flow.yaml\"\n"})
+	if owner, rest, err := resolveEdit(t, path, []string{"flow", "build"}); err != nil || owner != target || !slices.Equal(rest, []string{"build"}) {
+		t.Errorf("TOML reference resolved to %q %q, %v", owner, rest, err)
+	}
+	path = writeFile(t, fileFixture{dir: dir, name: "invalid.yaml", body: "name: !!int abc\n"})
+	if _, _, err := resolveEdit(t, path, []string{"name"}); err == nil || !strings.Contains(err.Error(), path) {
+		t.Errorf("undecodable YAML returned %v", err)
+	}
+	path = writeFile(t, fileFixture{dir: dir, name: "dates.yaml", body: "dates:\n  2001-12-14: release\n"})
+	tree, err := readTree(t, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dates, _ := tree.Root["dates"].(map[string]any)
+	for name := range dates {
+		if owner, rest, err := resolveEdit(t, path, []string{"dates", name}); err != nil || owner != path || !slices.Equal(rest, []string{"dates", name}) {
+			t.Errorf("date key %q resolved to %q %q, %v", name, owner, rest, err)
+		}
+	}
+}
+
+// A custom parser may report a reference the YAML nodes do not hold, so the
+// ownership check must stop at cyclic merges and missing keys.
+func TestEndToEndCustomYAMLReferenceOwner(t *testing.T) {
+	dir := t.TempDir()
+	target := writeFile(t, fileFixture{dir: dir, name: "flow.json", body: `{"build":["a"]}`})
+	l := NewLoader(Options{Dependencies: Dependencies{Formats: map[string]Unmarshal{
+		".yaml": func([]byte) (any, error) { return map[string]any{"flow": map[string]any{"$ref": "flow.json"}}, nil },
+		".json": DefaultFormats()[".json"],
+	}}})
+	for _, body := range []string{
+		"flow: &flow {<<: *flow}\n",
+		"flow: {}\n",
+		"first: &first {name: app}\nflow: {<<: [*first]}\n",
+		"[not, a, mapping]\n",
+		"flow: [\n",
+	} {
+		path := writeFile(t, fileFixture{dir: dir, name: "app.yaml", body: body})
+		if owner, rest, err := l.ResolveEdit(t.Context(), path, []string{"flow", "build"}); err != nil || owner != target || !slices.Equal(rest, []string{"build"}) {
+			t.Errorf("%q resolved to %q %q, %v", body, owner, rest, err)
+		}
+	}
+}
+
+type panickingMarshaler struct{ cause error }
+
+func (m panickingMarshaler) MarshalYAML() (any, error) { panic(m.cause) }
+
+func TestEndToEndYAMLMarshalerPanicPropagates(t *testing.T) {
+	const body = "name: old\n"
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.yaml", body: body})
+	cause := errors.New("marshaler failed")
+	defer func() {
+		if recovered := recover(); recovered != cause || readBack(t, path) != body {
+			t.Fatalf("recovered %v", recovered)
+		}
+	}()
+	_ = applyEdits(t, path, Edit{KeyPath: []string{"name"}, Value: panickingMarshaler{cause: cause}})
+	t.Fatal("marshaler panic was swallowed")
 }

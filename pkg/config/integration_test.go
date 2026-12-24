@@ -2,10 +2,13 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -271,5 +274,76 @@ func TestEndToEndStaleEdit(t *testing.T) {
 				t.Fatal("new contents lost")
 			}
 		})
+	}
+}
+
+// renderingAdapter forwards events as text, as an adapter for a logger with
+// a single sink would.
+type renderingAdapter struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (*renderingAdapter) Enabled(Level) bool { return true }
+
+func (a *renderingAdapter) Log(level Level, event string, fields ...Field) {
+	line := level.String() + " " + event
+	for _, field := range fields {
+		line += fmt.Sprintf(" %s=%v", field.Key, field.Value())
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.lines = append(a.lines, line)
+}
+
+func (a *renderingAdapter) isLogged(prefix string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(a.lines, func(line string) bool { return strings.HasPrefix(line, prefix) })
+}
+
+func TestEndToEndLoggingAdapter(t *testing.T) {
+	adapter := &renderingAdapter{}
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: `{"name":"app","strict":"invalid"}`})
+	l := NewLoader(Options{
+		OverrideSettings: Settings{Path: path},
+		Dependencies: Dependencies{
+			Logger: adapter,
+			Environment: EnvBinding{
+				OverrideSettings: EnvBindingSettings{Prefix: "APP_", Keys: []string{"name"}},
+				Dependencies:     EnvBindingDependencies{Environ: []string{"APP_NAME=env", "APP_UNKNOWN=private"}},
+			},
+		},
+	})
+	tree, err := l.LoadSettings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg appConfig
+	if err := l.Decode(t.Context(), tree.Root, "", appFields(&cfg)); err == nil {
+		t.Fatal("invalid strict value decoded")
+	}
+	if err := ApplyEdits(WithLogger(t.Context(), adapter), path, []Edit{{KeyPath: []string{"strict"}, Value: true}}); err != nil {
+		t.Fatal(err)
+	}
+	adapter.Log(LevelError, "adapter.custom", Any("ports", []int{80}))
+	for _, prefix := range []string{
+		"trace " + EventFileRead + " path=" + path,
+		"warn " + EventEnvUnmatched + " var=APP_UNKNOWN",
+		"debug " + EventDecodeFailed + " at=the document error=strict: wants",
+		"debug " + EventEditPrepared + " path=" + path + " edits=1 changed=true",
+		"info " + EventEditCommitted,
+		"error adapter.custom ports=[80]",
+	} {
+		if !adapter.isLogged(prefix) {
+			t.Errorf("missing %q in %q", prefix, adapter.lines)
+		}
+	}
+	if name := Level(LevelError + 1).String(); name != "level(5)" {
+		t.Errorf("unknown level named %q", name)
+	}
+	var missing *Tree
+	if missing.Clone() != nil || tree.Clone().Root["name"] != "env" {
+		t.Error("clone of a missing or loaded tree")
 	}
 }
