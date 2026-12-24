@@ -13,7 +13,7 @@ const allocationRunCount = 1000
 
 func TestBroadcastAllocations(t *testing.T) {
 	signals := make(chan os.Signal, 2)
-	s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
+	s := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 	defer s.Close()
 	signals <- os.Interrupt
 	signals <- os.Interrupt

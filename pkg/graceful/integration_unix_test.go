@@ -36,5 +36,26 @@ func TestEndToEndProcessSignals(t *testing.T) {
 		return
 	}
 
+	if os.Getenv(childSignalKey) == "repeat" {
+		listener := graceful.NewSubscription(t.Context(), graceful.Options{
+			OverrideSettings: graceful.Settings{IsRepeatIgnored: true},
+		})
+		defer listener.Close()
+		for range 3 {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+				t.Fatal(err)
+			}
+			waitForEvent(t, listener.WatchSoftShutdown())
+		}
+		// An interrupt after the handlers were released would have ended the child before this one.
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		waitForEvent(t, listener.Terminate())
+		checkPending(t, listener.WatchHardShutdown(), listener.Done())
+		return
+	}
+
 	runSignalChild(t, nil, "listen")
+	runSignalChild(t, nil, "repeat")
 }

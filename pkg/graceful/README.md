@@ -41,6 +41,45 @@ Each stage uses a [static pubsub event](../pubsub) for its queued handlers.
 Signals can coalesce. Keep a cleanup deadline in case a second request never arrives.
 The library never calls `os.Exit`.
 
+## Cancel a context on shutdown
+
+Code that only needs a cancellable context can skip the handlers.
+
+```go
+s := graceful.Subscribe(context.Background())
+defer s.Close()
+ctx, release := graceful.WithSoftShutdown(context.Background(), s)
+defer release()
+return run(ctx)
+```
+
+- `WithSoftShutdown` cancels the context on the first request and `WithHardShutdown` on the second.
+  A context made after its stage fired is already canceled.
+- `ctx.Err()` returns `context.Canceled`. `context.Cause(ctx)` returns `graceful.ErrSoftShutdown` or
+  `graceful.ErrHardShutdown`, so the caller can tell a shutdown from another cancellation.
+- Call the returned function when the work ends. It releases the watcher, as with `context.WithCancel`.
+- Both functions accept `graceful.Watchx`, the three channel methods of a subscription.
+- A listener that stops before the stage leaves the context open.
+
+## Ignore repeated requests
+
+By default the second request starts the hard stage and releases the process handlers.
+A third Ctrl+C then ends the process the usual way. Set `IsRepeatIgnored` for a command that must finish its cleanup.
+
+```go
+s := graceful.NewSubscription(ctx, graceful.Options{
+    OverrideSettings: graceful.Settings{IsRepeatIgnored: true},
+})
+defer s.Close()
+```
+
+- The first request runs the soft stage. The listener discards every later request.
+- The hard stage never fires. Its handlers and `WatchHardShutdown()` stay unused.
+- The process handlers stay installed until `Close` or cancellation, so a repeated Ctrl+C cannot end the process.
+  Bound the cleanup yourself.
+- `Interrupt()` and `Terminate()` still close on the first signal of each kind.
+- With `WithSoftShutdown` this matches `signal.NotifyContext` for `os.Interrupt` and `syscall.SIGTERM`.
+
 ## Listen by signal
 
 Use `Interrupt()` and `Terminate()` when the action depends on which signal arrived.
@@ -57,7 +96,7 @@ See [Go's signal documentation](https://pkg.go.dev/os/signal) and [Windows conso
 
 ## Stop listening
 
-The listener stops after two requests, context cancellation or `Close`. It unregisters only its own signal channel.
+The listener stops after two requests, context cancellation or `Close`. With `IsRepeatIgnored` it stops only on cancellation or `Close`. It unregisters only its own signal channel.
 `Done()` closes when the listener releases its resources. `Close` waits for that point and is safe to repeat.
 `Wait` waits for the listener to stop and for all queued callbacks to return. After a single request, call
 `Close` when cleanup finishes so `Wait` can return without a second signal. A callback can call `Close` or
@@ -67,13 +106,13 @@ After the last subscription stops, further signals follow the process's usual ha
 
 ## Test shutdown without OS signals
 
-Pass a caller-owned channel in `Options.Signals` to exercise shutdown without installing process-wide handlers.
-A buffered channel lets a test queue both requests before any worker runs. With `Options{}`, only cancellation
-or `Close` stops the listener.
+Pass a caller-owned channel in `Options.Dependencies.Signals` to exercise shutdown without installing process-wide handlers.
+A buffered channel lets a test queue both requests before any worker runs. With a channel nobody sends on, only
+cancellation or `Close` stops the listener. `Options{}` installs the process handlers, as `Subscribe` does.
 
 ```go
 signals := make(chan os.Signal, 2)
-s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
+s := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 defer s.Close()
 
 stopped := make(chan struct{})

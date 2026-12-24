@@ -180,7 +180,7 @@ func TestEndToEndExplicitLogger(t *testing.T) {
 func TestEndToEndSharedShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		input := make(chan os.Signal, 2)
-		sub := graceful.NewSubscription(t.Context(), graceful.Options{Signals: input})
+		sub := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: input}})
 		defer sub.Close()
 		first := service.NewWithContext(t.Context(), service.Options{
 			OverrideSettings: service.Settings{Name: "first"},
@@ -231,7 +231,7 @@ func TestEndToEndCancellation(t *testing.T) {
 		parent, cancel := context.WithCancelCause(t.Context())
 		cause := errors.New("maintenance")
 		defer cancel(cause)
-		sub := graceful.NewSubscription(t.Context(), graceful.Options{})
+		sub := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: make(chan os.Signal)}})
 		defer sub.Close()
 		s := service.NewWithContext(parent, service.Options{
 			OverrideSettings: service.Settings{Name: "worker"},
@@ -261,7 +261,7 @@ func TestEndToEndBackToBackSignals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for range 32 {
 			input := make(chan os.Signal, 2)
-			sub := graceful.NewSubscription(t.Context(), graceful.Options{Signals: input})
+			sub := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: input}})
 			s := service.NewWithContext(t.Context(), service.Options{
 				OverrideSettings: service.Settings{Name: "worker"},
 				Dependencies:     service.Dependencies{Graceful: sub},

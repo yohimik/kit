@@ -382,7 +382,7 @@ func (lineFormat) Format(record logger.Record) ([]byte, error) {
 
 func TestEndToEndConcurrentStop(t *testing.T) {
 	input := make(chan os.Signal, 1)
-	sub := graceful.NewSubscription(t.Context(), graceful.Options{Signals: input})
+	sub := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: input}})
 	defer sub.Close()
 	var out bytes.Buffer
 	s := service.New(service.Options{
@@ -410,7 +410,7 @@ func TestEndToEndConcurrentStop(t *testing.T) {
 func TestEndToEndFlushOnShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		input := make(chan os.Signal, 2)
-		sub := graceful.NewSubscription(t.Context(), graceful.Options{Signals: input})
+		sub := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: input}})
 		defer sub.Close()
 		var out bytes.Buffer
 		s := service.New(service.Options{

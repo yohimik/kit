@@ -60,7 +60,7 @@ func TestEndToEndShutdownStages(t *testing.T) {
 		for _, second := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
 			t.Run(first.String()+"/"+second.String(), func(t *testing.T) {
 				signals := make(chan os.Signal, 5)
-				s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
+				s := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 				defer s.Close()
 				checkPending(t, s.Interrupt(), s.Terminate(), s.WatchSoftShutdown(), s.WatchHardShutdown(), s.Done())
 				firstEvent, otherEvent := s.Interrupt(), s.Terminate()
@@ -92,7 +92,7 @@ func TestEndToEndShutdownStages(t *testing.T) {
 func TestEndToEndBroadcast(t *testing.T) {
 	const receivers = 16
 	signals := make(chan os.Signal, 2)
-	s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
+	s := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 	defer s.Close()
 	var group sync.WaitGroup
 	for range receivers {
@@ -115,7 +115,7 @@ func TestEndToEndBroadcast(t *testing.T) {
 
 func TestEndToEndClosedInputDuringCleanup(t *testing.T) {
 	signals := make(chan os.Signal, 1)
-	s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
+	s := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 	defer s.Close()
 	signals <- os.Interrupt
 	close(signals)
@@ -127,7 +127,7 @@ func TestEndToEndClosedInputDuringCleanup(t *testing.T) {
 func TestEndToEndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	signals := make(chan os.Signal, 1)
-	s := graceful.NewSubscription(ctx, graceful.Options{Signals: signals})
+	s := graceful.NewSubscription(ctx, graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 	defer s.Close()
 	cancel()
 	waitForEvent(t, s.Done())
@@ -135,7 +135,7 @@ func TestEndToEndCancellation(t *testing.T) {
 	checkPending(t, s.Interrupt(), s.Terminate(), s.WatchSoftShutdown(), s.WatchHardShutdown())
 
 	for _, stopped := range []*graceful.Subscription{
-		graceful.NewSubscription(ctx, graceful.Options{Signals: signals}), graceful.Subscribe(ctx),
+		graceful.NewSubscription(ctx, graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}}), graceful.Subscribe(ctx),
 	} {
 		waitForEvent(t, stopped.Done())
 		checkPending(t, stopped.WatchSoftShutdown(), stopped.WatchHardShutdown(), stopped.Interrupt(), stopped.Terminate())
@@ -161,7 +161,7 @@ func TestEndToEndConcurrentClose(t *testing.T) {
 
 func TestEndToEndCloseDuringSoftShutdown(t *testing.T) {
 	signals := make(chan os.Signal, 1)
-	s := graceful.NewSubscription(t.Context(), graceful.Options{Signals: signals})
+	s := graceful.NewSubscription(t.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 	defer s.Close()
 	signals <- os.Interrupt
 	waitForEvent(t, s.WatchSoftShutdown())
@@ -179,7 +179,7 @@ func TestEndToEndCancelDuringSoftShutdown(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		signals := make(chan os.Signal, 1)
-		s := graceful.NewSubscription(ctx, graceful.Options{Signals: signals})
+		s := graceful.NewSubscription(ctx, graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 		defer s.Close()
 		signals <- syscall.SIGTERM
 		waitForEvent(t, s.WatchSoftShutdown())
@@ -195,7 +195,7 @@ func TestEndToEndCancelWithPendingSoftHandler(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		signals := make(chan os.Signal, 1)
-		s := graceful.NewSubscription(ctx, graceful.Options{Signals: signals})
+		s := graceful.NewSubscription(ctx, graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 		started, release := make(chan struct{}), make(chan struct{})
 		s.RegisterSoftHandler(func() { close(started); <-release })
 		s.RegisterHardHandler(func() { t.Error("cancellation escalated to a hard shutdown") })

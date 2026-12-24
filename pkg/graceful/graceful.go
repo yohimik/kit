@@ -39,6 +39,7 @@ type Subscriptionx interface {
 // stage's worker. Late handlers run immediately in the caller. Nil handlers
 // are ignored. Methods are safe for concurrent use. Do not copy a Subscription.
 type Subscription struct {
+	opts      Options
 	interrupt chan struct{}
 	terminate chan struct{}
 	soft      stage
@@ -53,29 +54,52 @@ type Subscription struct {
 // Subscribe listens for os.Interrupt and syscall.SIGTERM until the second
 // signal, context cancellation or Close. Call Close when finished.
 func Subscribe(ctx context.Context) *Subscription {
+	return NewSubscription(ctx, Options{})
+}
+
+// Options separates the escalation settings from the signal source.
+// The zero value listens for process signals and escalates on the second one.
+type Options struct {
+	OverrideSettings Settings
+	Dependencies     Dependencies
+}
+
+// Settings controls what a request after the first one does.
+type Settings struct {
+	// IsRepeatIgnored discards every request after the first. No hard
+	// shutdown follows, and the process handlers stay installed until
+	// cancellation or Close, so a repeated Ctrl+C cannot kill the process.
+	IsRepeatIgnored bool
+}
+
+// Dependencies supplies the signal source.
+type Dependencies struct {
+	// Signals is a caller-owned channel that replaces the process handlers.
+	// Closing it ends the subscription. Nil installs handlers for
+	// os.Interrupt and syscall.SIGTERM.
+	Signals <-chan os.Signal
+}
+
+// NewSubscription listens until the last request it acts on, context
+// cancellation or Close. Tests can pass a channel and send os.Interrupt and
+// syscall.SIGTERM directly. Other signals are ignored. An already canceled
+// context installs no handlers and leaves queued signals untouched.
+func NewSubscription(ctx context.Context, opts Options) *Subscription {
+	if opts.Dependencies.Signals != nil {
+		return newSubscription(ctx, opts, nil)
+	}
 	signals := make(chan os.Signal, shutdownStageCount)
 	if ctx.Err() == nil {
 		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	}
-	return newSubscription(ctx, signals, func() { signal.Stop(signals) })
+	opts.Dependencies.Signals = signals
+	return newSubscription(ctx, opts, func() { signal.Stop(signals) })
 }
 
-// Options supplies a caller-owned signal source. A nil channel waits for
-// cancellation or Close without installing OS handlers.
-type Options struct {
-	Signals <-chan os.Signal
-}
-
-// NewSubscription listens on a caller-owned channel without registering OS
-// handlers. Tests can send os.Interrupt and syscall.SIGTERM directly.
-// Closing the input ends the subscription. Other signals are ignored.
-// An already canceled context leaves queued signals untouched.
-func NewSubscription(ctx context.Context, opts Options) *Subscription {
-	return newSubscription(ctx, opts.Signals, nil)
-}
-
-func newSubscription(ctx context.Context, signals <-chan os.Signal, unregister func()) *Subscription {
+func newSubscription(ctx context.Context, opts Options, unregister func()) *Subscription {
+	signals := opts.Dependencies.Signals
 	s := &Subscription{
+		opts:      opts,
 		interrupt: make(chan struct{}),
 		terminate: make(chan struct{}),
 		soft:      stage{event: make(chan struct{})},
@@ -111,22 +135,33 @@ func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) pub
 	if soft := s.dispatch(&s.soft); soft != nil {
 		s.callbacks.Go(func() { soft.Trigger(ctx) })
 	}
-	second := s.nextSignal(ctx, signals)
-	if second == nil {
-		return nil
+	for {
+		repeat := s.nextSignal(ctx, signals)
+		if repeat == nil {
+			return nil
+		}
+		s.notify(repeat)
+		if !s.opts.OverrideSettings.IsRepeatIgnored {
+			return s.dispatch(&s.hard)
+		}
 	}
-	if second != first {
-		s.notify(second)
-	}
-	return s.dispatch(&s.hard)
 }
 
 func (s *Subscription) notify(sig os.Signal) {
 	switch sig {
 	case os.Interrupt:
-		close(s.interrupt)
+		closeOnce(s.interrupt)
 	case syscall.SIGTERM:
-		close(s.terminate)
+		closeOnce(s.terminate)
+	}
+}
+
+// Only the listener closes these channels, so the check cannot race.
+func closeOnce(event chan struct{}) {
+	select {
+	case <-event:
+	default:
+		close(event)
 	}
 }
 

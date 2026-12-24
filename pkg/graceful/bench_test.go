@@ -12,7 +12,7 @@ func BenchmarkShutdown(b *testing.B) {
 	signals := make(chan os.Signal, 2)
 	b.ReportAllocs()
 	for b.Loop() {
-		s := graceful.NewSubscription(b.Context(), graceful.Options{Signals: signals})
+		s := graceful.NewSubscription(b.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 		signals <- os.Interrupt
 		<-s.WatchSoftShutdown()
 		signals <- syscall.SIGTERM
@@ -26,7 +26,7 @@ func BenchmarkShutdownCallbacks(b *testing.B) {
 	handler := func() {}
 	b.ReportAllocs()
 	for b.Loop() {
-		s := graceful.NewSubscription(b.Context(), graceful.Options{Signals: signals})
+		s := graceful.NewSubscription(b.Context(), graceful.Options{Dependencies: graceful.Dependencies{Signals: signals}})
 		s.RegisterSoftHandler(handler)
 		s.RegisterHardHandler(handler)
 		signals <- os.Interrupt

@@ -10,6 +10,7 @@ const (
 	timerChannelSize     = 1
 	timerPending         = true
 	timerSettled         = false
+	deadlineSet          = true
 	tickerIntervalReason = "clock: ticker interval must be positive"
 )
 
@@ -288,7 +289,7 @@ func (c *deadlineContext) Deadline() (time.Time, bool) {
 	if inherited, isSet := c.Context.Deadline(); isSet && inherited.Before(c.deadline) {
 		return inherited, isSet
 	}
-	return c.deadline, true
+	return c.deadline, deadlineSet
 }
 
 func (c *deadlineContext) Done() <-chan struct{} { return c.done }
