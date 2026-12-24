@@ -30,7 +30,7 @@ Accept `service.Servicex` when a caller only needs `Load() error` and `Stop()`.
 | Constructor input | Purpose |
 | --- | --- |
 | `OverrideSettings` | Initial `service.Settings` with the service name and logger settings. |
-| `Dependencies` | Caller-supplied implementations, output writer and logging hooks. |
+| `Dependencies` | Caller-supplied implementations, output writer, logging hooks and an optional [resolved configuration](#use-the-applications-own-configuration). |
 
 ## Load settings and start a worker
 
@@ -97,6 +97,7 @@ A `worker.json` file can contain both logger settings and application settings.
   and `--name=priority` wins over all three. An empty `config.Settings.Path` skips the file.
 - The top-level `name` must be a string. An omitted or null name keeps the default. An explicit empty string
   such as `--name=` clears it. The name appears in log output, so use a public identifier.
+  A service without a name writes no `service` field.
 - `Settings()` returns a copy of the merged file, environment and flag values. Constructor defaults stay
   separate. Use `Name()` for the effective name. `Files()` lists the files read, including references.
   Both return nil before a successful load. Concurrent calls share a successful load. A failed load can be retried.
@@ -127,6 +128,59 @@ remain available through `Settings()`. Configuration sources cannot replace inje
 After changing the fields or tags, run `go generate ./pkg/service` from the repository root and commit the updated map.
 Applications can build and run the service without running the generator.
 
+## Use the application's own configuration
+
+An application that already finds and reads its configuration can hand the result to the service.
+It can also keep the root `name` and `logger` keys for itself.
+
+```go
+bootLogger, err := logger.New(logger.Options{Dependencies: logger.Dependencies{Output: os.Stderr}})
+if err != nil {
+    return err
+}
+worker := service.New(service.Options{
+    OverrideSettings: service.Settings{Name: "worker"},
+    Dependencies: service.Dependencies{
+        BootLogger: bootLogger,
+        Tree:       tree,
+        Resolver: service.SettingsResolverFunc(func(root map[string]any, defaults service.Settings) (service.Settings, error) {
+            level, _ := root["logLevel"].(string)
+            parsed, err := logger.ParseLevel(level)
+            if err != nil {
+                return defaults, fmt.Errorf("logLevel: %w", err)
+            }
+            defaults.Logger.Level = parsed
+            return defaults, nil
+        }),
+        Log: logger.Dependencies{Output: os.Stdout},
+    },
+})
+defer worker.Stop()
+if err := worker.Load(); err != nil {
+    return err
+}
+```
+
+- `Dependencies.Tree` takes a `*config.Tree` the application resolved. `Load` copies it and reads nothing through
+  `Config()`. `Settings()` and `Files()` return its content. The application applies its own environment and flag values first.
+- `Dependencies.Resolver` replaces the built-in keys. It receives the root object and the constructor settings and
+  returns the settings to use. The service then reads no `name` or `logger` key, so those names can mean something else.
+  Treat the root as read-only. Return an error that is safe to show. A failed resolver reports the reason
+  `invalid service settings`. An injected `Dependencies.Logger` still ignores the logger settings it returns.
+- `Dependencies.BootLogger` writes events until `Load` installs the logger built from the settings. `Load` then
+  flushes the boot logger and leaves it open. A failed load reports through the boot logger.
+  With a boot logger the service does not inherit the context logger. `Dependencies.Logger` takes precedence over both.
+- `service.NewConfigLogger` adapts a Kit logger to `config.Loggerx` for a loader the application builds itself.
+  The service context already carries the same adapter.
+
+```go
+loader := config.NewLoader(config.Options{Dependencies: config.Dependencies{
+    Logger: service.NewConfigLogger(service.ConfigLoggerOptions{
+        Dependencies: service.ConfigLoggerDependencies{Logger: bootLogger},
+    }),
+}})
+```
+
 ## Share dependencies
 
 Each method uses the corresponding field in `Options.Dependencies` or the default below.
@@ -141,7 +195,8 @@ Each method uses the corresponding field in `Options.Dependencies` or the defaul
 | `Graceful()` | No signal listener. Pass a shared [subscription](../graceful) to stop on soft shutdown. |
 
 `Name()` returns the resolved string. `service.GetName(ctx)` retrieves it from the service context and returns an empty string
-when absent. `logger.GetLogger(ctx)` retrieves the child logger. The child adds a `service` field and leaves its parent unchanged.
+when absent. `logger.GetLogger(ctx)` retrieves the child logger. The child adds a `service` field for a named service
+and leaves its parent unchanged.
 
 Put the name in `OverrideSettings.Name` and the level, format, timestamp, color, stack and batch settings in
 `OverrideSettings.Logger`. To customize the logger built by `Load`, pass a `logger.Dependencies` value

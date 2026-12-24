@@ -18,10 +18,12 @@ const (
 	permissionReason      = "permission denied"
 	invalidSettingsReason = "cannot read configuration or environment"
 	invalidLoggingReason  = "invalid logger settings"
+	invalidServiceReason  = "invalid service settings"
 )
 
-// Load reads the file, environment and flag overrides and prepares the named
-// logger. Concurrent calls share a successful load. Failed loads can be retried.
+// Load reads the file, environment and flag overrides, or copies the supplied
+// tree, and prepares the named logger. Concurrent calls share a successful
+// load. Failed loads can be retried.
 func (s *Service) Load() error {
 	s.loadMu.Lock()
 	defer s.loadMu.Unlock()
@@ -32,7 +34,7 @@ func (s *Service) Load() error {
 		return nil
 	}
 
-	tree, err := s.Config().LoadSettings(s.Context())
+	tree, err := s.readSettings()
 	if err != nil {
 		return s.reportLoadFailure(err, readFailureReason(err))
 	}
@@ -41,7 +43,7 @@ func (s *Service) Load() error {
 	}
 	resolved, err := s.opts.resolveSettings(tree.Root)
 	if err != nil {
-		return s.reportLoadFailure(err, settingsFailureReason(err))
+		return s.reportLoadFailure(err, s.settingsFailureReason(err))
 	}
 	backend := s.opts.Dependencies.Logger
 	if backend == nil {
@@ -54,11 +56,25 @@ func (s *Service) Load() error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
+	boot := s.Logger()
 	s.state.Store(state)
+	if s.opts.Dependencies.Logger == nil {
+		s.flushLogger(boot)
+	}
 	return nil
 }
 
-func settingsFailureReason(err error) string {
+func (s *Service) readSettings() (*config.Tree, error) {
+	if supplied := s.opts.Dependencies.Tree; supplied != nil {
+		return supplied.Clone(), nil
+	}
+	return s.Config().LoadSettings(s.Context())
+}
+
+func (s *Service) settingsFailureReason(err error) string {
+	if s.opts.Dependencies.Resolver != nil {
+		return invalidServiceReason
+	}
 	if errors.Is(err, errInvalidName) {
 		return invalidNameReason
 	}
@@ -87,7 +103,7 @@ func (s *Service) reportLoadFailure(cause error, reason string) error {
 		return cause
 	}
 	log := s.Logger()
-	if s.opts.Dependencies.Logger == nil {
+	if s.opts.Dependencies.startLogger() == nil {
 		cfg := s.opts.OverrideSettings.Logger
 		if cfg.Level == logger.LevelDisabled {
 			return cause
@@ -102,7 +118,7 @@ func (s *Service) reportLoadFailure(cause error, reason string) error {
 		if err != nil {
 			return errors.Join(cause, err)
 		}
-		log = base.With(logger.Str(serviceKey, s.Name()))
+		log = nameLogger(base, s.Name())
 	}
 	log.Error(loadFailedEvent, logger.Str(pathKey, s.Config().Options().OverrideSettings.Path), logger.Str(reasonKey, reason))
 	return errors.Join(cause, log.Flush())

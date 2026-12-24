@@ -36,6 +36,9 @@ func setServiceName(dst *string) config.Setter {
 }
 
 func (opts *Options) resolveSettings(values map[string]any) (Settings, error) {
+	if resolver := opts.Dependencies.Resolver; resolver != nil {
+		return resolver.ResolveSettings(values, opts.OverrideSettings)
+	}
 	if len(values) == noSettings {
 		return opts.OverrideSettings, nil
 	}

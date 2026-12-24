@@ -120,7 +120,8 @@ func TestEndToEndNameSources(t *testing.T) {
 			}
 			s.Logger().Warn("ready")
 			var event struct{ Service *string }
-			if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Service == nil || *event.Service != test.want {
+			if err := json.Unmarshal(out.Bytes(), &event); err != nil || (event.Service == nil) != (test.want == "") ||
+				(event.Service != nil && *event.Service != test.want) {
 				t.Fatalf("logger %s, error %v", out.String(), err)
 			}
 			s.Stop()

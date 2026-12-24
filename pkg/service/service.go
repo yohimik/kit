@@ -59,7 +59,7 @@ func NewWithContext(ctx context.Context, opts Options) *Service {
 	parent := ctx
 	ctx, cancel := context.WithCancel(parent)
 	s := &Service{opts: opts, ctx: ctx, cancel: cancel}
-	s.state.Store(s.newState(opts.OverrideSettings.Name, opts.Dependencies.Logger, nil))
+	s.state.Store(s.newState(opts.OverrideSettings.Name, opts.Dependencies.startLogger(), nil))
 	if opts.Dependencies.Graceful != nil || parent.Done() != nil {
 		s.joinFlush = s.flushOnCancel()
 	}
@@ -70,13 +70,21 @@ func NewWithContext(ctx context.Context, opts Options) *Service {
 }
 
 func (s *Service) newState(name string, backend logger.Loggerx, settings *config.Tree) *serviceState {
-	log := logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: backend}}).With(logger.Str(serviceKey, name))
+	log := nameLogger(logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: backend}}), name)
 	ctx := context.WithValue(s.ctx, nameKey{}, name)
 	ctx = logger.WithLogger(ctx, log)
 	if backend != nil {
-		ctx = config.WithLogger(ctx, configLogger{log: log})
+		ctx = config.WithLogger(ctx, ConfigLogger{log: log})
 	}
 	return &serviceState{ctx: ctx, settings: settings}
+}
+
+// An unnamed service must not add an empty service field to every event.
+func nameLogger(log *logger.Logger, name string) *logger.Logger {
+	if name == unnamedService {
+		return log
+	}
+	return log.With(logger.Str(serviceKey, name))
 }
 
 // A handler registered on a shared subscription would retain stopped services
@@ -126,7 +134,11 @@ func (s *Service) flushOnCancel() func() {
 }
 
 func (s *Service) flush() {
-	if err := s.Logger().Flush(); err != nil {
+	s.flushLogger(s.Logger())
+}
+
+func (s *Service) flushLogger(log *logger.Logger) {
+	if err := log.Flush(); err != nil {
 		s.flushMu.Lock()
 		if s.flushErr == nil {
 			s.flushErr = err
@@ -170,7 +182,7 @@ func (s *Service) Name() string { return GetName(s.Context()) }
 // Context returns the current service context with its name and logger.
 func (s *Service) Context() context.Context { return s.state.Load().ctx }
 
-// Logger returns the child logger carrying the service name.
+// Logger returns the child logger carrying the service name, if it has one.
 func (s *Service) Logger() *logger.Logger { return logger.GetLogger(s.Context()) }
 
 // Clock returns the supplied clock or the system clock.
