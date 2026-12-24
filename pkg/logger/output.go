@@ -19,13 +19,16 @@ const (
 	FormatJSON Format = "json"
 	FormatText Format = "text"
 
-	defaultFormat             Format = ""
-	invalidLevelFormat               = "logger: unsupported minimum level %d"
-	invalidFormatMessage             = "logger: format must be json or text"
-	conflictingFormatsMessage        = "logger: choose either Format or Formatter"
-	writeFailureMessage              = "logger: cannot write event"
-	invalidBatchSizeMessage          = "logger: batch size cannot be negative"
-	invalidIntervalMessage           = "logger: flush interval cannot be negative"
+	defaultFormat Format = ""
+)
+
+const (
+	invalidLevelFormat        = "logger: unsupported minimum level %d"
+	invalidFormatMessage      = "logger: format must be json or text"
+	conflictingFormatsMessage = "logger: choose either Format or Formatter"
+	writeFailureMessage       = "logger: cannot write event"
+	invalidBatchSizeMessage   = "logger: batch size cannot be negative"
+	invalidIntervalMessage    = "logger: flush interval cannot be negative"
 )
 
 // Record contains the event and all inherited fields.
