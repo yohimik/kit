@@ -113,7 +113,8 @@ type Options struct {
 	// parser.
 	Formats map[string]Unmarshal
 
-	// Clock measures load durations for debug logs and defaults to clock.System.
+	// Clock measures load durations and supplies the default CgroupShell clock.
+	// An omitted clock uses clock.System.
 	Clock clock.Clockx
 
 	// Logger takes precedence over the context logger. Both default to silent logging.
@@ -122,14 +123,7 @@ type Options struct {
 
 // Default returns options with the built-in parsers and filesystem reader.
 func Default() Options {
-	return Options{
-		RefKey:      DefaultRefKey,
-		MaxRefDepth: DefaultMaxRefDepth,
-		KeyDelim:    DefaultKeyDelim,
-		ReadFile:    os.ReadFile,
-		Formats:     DefaultFormats(),
-		Clock:       clock.NewSystem(clock.SystemOptions{}),
-	}
+	return defaultLoader.Options()
 }
 
 func (o Options) withDefaults() Options {
@@ -162,7 +156,9 @@ type Loader struct {
 // NewLoader applies defaults to opts. Keep the supplied parser table immutable during use.
 func NewLoader(opts Options) *Loader {
 	opts.Flags = opts.Flags.clone()
-	return &Loader{opts: opts.withDefaults()}
+	opts = opts.withDefaults()
+	opts.Condition = bindConditionClock(opts.Condition, opts.Clock)
+	return &Loader{opts: opts}
 }
 
 // Options returns the effective options, including defaults.

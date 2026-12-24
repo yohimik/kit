@@ -9,7 +9,10 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func newTestCgroupParent(t testing.TB) string {
@@ -147,7 +150,7 @@ func TestEndToEndCgroupLaunchFailure(t *testing.T) {
 	run := func(path string) error {
 		ctx, cmd, cancel := (Shell{}).prepare(t.Context(), "echo ran > marker", dir)
 		defer cancel()
-		ok, err := runCgroupShell(ctx, cmd, path)
+		ok, err := (CgroupShell{}).run(ctx, cmd, path)
 		if ok || err == nil {
 			t.Fatalf("invalid group returned %t, %v", ok, err)
 		}
@@ -281,7 +284,9 @@ func TestEndToEndCgroupCleanupBoundaries(t *testing.T) {
 	if err := os.MkdirAll(leaf, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := removeShellCgroup(group, time.Now()); !errors.Is(err, syscall.EBUSY) {
+	source := clock.NewMock(clock.MockOptions{})
+	expired := cgroupCleanup{source: source, deadline: source.Now()}
+	if err := expired.remove(t.Context(), group); !errors.Is(err, syscall.EBUSY) {
 		t.Fatalf("expired cleanup: %v", err)
 	}
 	if _, err := os.Stat(leaf); err != nil {
@@ -305,7 +310,7 @@ func TestEndToEndCgroupCleanupBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cause *os.PathError
-	if err := removeShellCgroup(group, time.Now().Add(time.Second)); !errors.As(err, &cause) || cause.Path != leaf || !errors.Is(err, syscall.ENOTEMPTY) {
+	if err := (CgroupShell{Clock: source}).removeGroup(group); !errors.As(err, &cause) || cause.Path != leaf || !errors.Is(err, syscall.ENOTEMPTY) {
 		t.Fatalf("expected leaf failure, got %v", err)
 	}
 	if _, err := os.Stat(removable); !errors.Is(err, os.ErrNotExist) {
@@ -314,7 +319,7 @@ func TestEndToEndCgroupCleanupBoundaries(t *testing.T) {
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}
-	if err := removeShellCgroup(group, time.Now().Add(time.Second)); !errors.Is(err, syscall.ENOTEMPTY) {
+	if err := (CgroupShell{Clock: source}).removeGroup(group); !errors.Is(err, syscall.ENOTEMPTY) {
 		t.Fatalf("expected link left in place, got %v", err)
 	}
 	if _, err := os.Stat(leaf); !errors.Is(err, os.ErrNotExist) {
@@ -374,7 +379,7 @@ func TestEndToEndCgroupCleanupThroughLink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	err := removeShellCgroup(link+"/../condition", time.Now().Add(time.Second))
+	err := (CgroupShell{}).removeGroup(link + "/../condition")
 	if err != nil {
 		t.Errorf("cleanup via link failed: %v", err)
 	}
@@ -384,4 +389,49 @@ func TestEndToEndCgroupCleanupThroughLink(t *testing.T) {
 	if _, err := os.Stat(unrelated); err != nil {
 		t.Errorf("unrelated directory affected: %v", err)
 	}
+}
+
+type advancingClock struct {
+	*clock.Mock
+}
+
+func (source advancingClock) Now() time.Time {
+	return source.Advance(cgroupRemovalTimeout / 2)
+}
+
+func TestEndToEndCgroupCleanupClock(t *testing.T) {
+	group := t.TempDir()
+	leaf := filepath.Join(group, "child", "leaf")
+	if err := os.MkdirAll(leaf, 0755); err != nil {
+		t.Fatal(err)
+	}
+	source := advancingClock{clock.NewMock(clock.MockOptions{})}
+	loader := NewLoader(Options{Condition: CgroupShell{}, Clock: source})
+	shell := loader.Options().Condition.(CgroupShell)
+	err := shell.removeGroup(group)
+	var cause *os.PathError
+	if !errors.As(err, &cause) || !errors.Is(err, syscall.EBUSY) || cause.Path != filepath.Dir(leaf) {
+		t.Fatalf("nested cleanup missed the shared deadline: %v", err)
+	}
+	if _, err := os.Stat(leaf); err != nil {
+		t.Fatalf("removed the leaf after expiry: %v", err)
+	}
+}
+
+func TestEndToEndFrozenCgroupCleanupClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source := clock.NewMock(clock.MockOptions{})
+		cleanup := cgroupCleanup{source: source, deadline: source.Now().Add(cgroupRemovalTimeout)}
+		ctx, cancel := context.WithTimeout(t.Context(), cgroupRemovalTimeout)
+		defer cancel()
+		if cleanup.isExpired(ctx) {
+			t.Fatal("fresh cleanup deadline expired")
+		}
+		source.Advance(-time.Hour)
+		time.Sleep(cgroupRemovalTimeout)
+		synctest.Wait()
+		if !cleanup.isExpired(ctx) {
+			t.Fatal("a stopped or rewound clock allowed unbounded retries")
+		}
+	})
 }

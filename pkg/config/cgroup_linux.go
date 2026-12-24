@@ -44,7 +44,7 @@ func (s CgroupShell) Evaluate(ctx context.Context, script, dir string) (bool, er
 	if err != nil {
 		return referenceAbsent, err
 	}
-	return runCgroupShell(ctx, cmd, path)
+	return s.run(ctx, cmd, path)
 }
 
 func createShellCgroup(parent string) (string, error) {
@@ -67,11 +67,9 @@ func joinCgroupPath(parent, name string) string {
 	return parent + cgroupPathSeparator + name
 }
 
-func runCgroupShell(ctx context.Context, cmd *exec.Cmd, path string) (isMatch bool, err error) {
+func (s CgroupShell) run(ctx context.Context, cmd *exec.Cmd, path string) (isMatch bool, err error) {
 	defer func() {
-		// Cleanup must finish even when the caller's clock is frozen or
-		// its context has expired. Use the monotonic system clock.
-		if removeErr := removeShellCgroup(path, (clock.System{}).Now().Add(cgroupRemovalTimeout)); removeErr != nil {
+		if removeErr := s.removeGroup(path); removeErr != nil {
 			isMatch = referenceAbsent
 			err = errors.Join(err, removeErr)
 		}
@@ -104,21 +102,43 @@ func runCgroupShell(ctx context.Context, cmd *exec.Cmd, path string) (isMatch bo
 	return isMatch, runErr
 }
 
-func removeShellCgroup(path string, deadline time.Time) error {
+type cgroupCleanup struct {
+	source   clock.Clockx
+	deadline time.Time
+}
+
+func (s CgroupShell) removeGroup(path string) error {
+	source := s.Clock
+	if source == nil {
+		source = defaultLoader.opts.Clock
+	}
+	// The command's context may already be canceled. Bound all retries even
+	// when the supplied clock is frozen or moves backwards.
+	ctx, cancel := context.WithTimeout(context.Background(), cgroupRemovalTimeout)
+	defer cancel()
+	cleanup := cgroupCleanup{source: source, deadline: source.Now().Add(cgroupRemovalTimeout)}
+	return cleanup.remove(ctx, path)
+}
+
+func (c cgroupCleanup) isExpired(ctx context.Context) bool {
+	return ctx.Err() != nil || !c.source.Now().Before(c.deadline)
+}
+
+func (c cgroupCleanup) remove(ctx context.Context, path string) error {
 	err := unix.Rmdir(path)
 	// Give pending SIGKILLs one short grace period before scanning a busy
 	// cgroup. The common case needs no directory listing.
-	if err == unix.EBUSY && (clock.System{}).Now().Before(deadline) {
+	if err == unix.EBUSY && !c.isExpired(ctx) {
 		time.Sleep(cgroupExitDelay)
 		err = unix.Rmdir(path)
 	}
 	if err == unix.EBUSY || err == unix.ENOTEMPTY {
-		if childErr := removeNestedCgroups(path, deadline); childErr != nil {
+		if childErr := c.removeChildren(ctx, path); childErr != nil {
 			return childErr
 		}
 		// SIGKILL is asynchronous. All retries share one cleanup deadline.
 		err = unix.Rmdir(path)
-		for err == unix.EBUSY && (clock.System{}).Now().Before(deadline) {
+		for err == unix.EBUSY && !c.isExpired(ctx) {
 			time.Sleep(cgroupRemovalInterval)
 			err = unix.Rmdir(path)
 		}
@@ -129,7 +149,7 @@ func removeShellCgroup(path string, deadline time.Time) error {
 	return nil
 }
 
-func removeNestedCgroups(path string, deadline time.Time) error {
+func (c cgroupCleanup) removeChildren(ctx context.Context, path string) error {
 	// cgroup.kill leaves directories behind. Remove only child directories,
 	// never links or control files, and share the deadline across all levels.
 	entries, err := os.ReadDir(path)
@@ -142,11 +162,11 @@ func removeNestedCgroups(path string, deadline time.Time) error {
 		if !entry.IsDir() {
 			continue
 		}
-		if !(clock.System{}).Now().Before(deadline) {
+		if c.isExpired(ctx) {
 			failures = append(failures, &os.PathError{Op: cgroupRemoveOperation, Path: path, Err: unix.EBUSY})
 			break
 		}
-		if err := removeShellCgroup(joinCgroupPath(path, entry.Name()), deadline); err != nil {
+		if err := c.remove(ctx, joinCgroupPath(path, entry.Name())); err != nil {
 			failures = append(failures, err)
 		}
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"os/exec"
 	"time"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const (
@@ -33,6 +35,28 @@ type CgroupShell struct {
 	Parent string
 	// Shell configures the interpreter, environment and timeout.
 	Shell Shell
+	// Clock controls cleanup deadlines. Nil inherits the loader clock or the
+	// default clock for standalone evaluations.
+	Clock clock.Clockx
+}
+
+// Bind only built-in shells. A shared evaluator may be used by loaders with
+// different clocks, so leave the caller's value untouched.
+func bindConditionClock(condition Conditionx, source clock.Clockx) Conditionx {
+	switch shell := condition.(type) {
+	case CgroupShell:
+		if shell.Clock == nil {
+			shell.Clock = source
+			return shell
+		}
+	case *CgroupShell:
+		if shell != nil && shell.Clock == nil {
+			bound := *shell
+			bound.Clock = source
+			return &bound
+		}
+	}
+	return condition
 }
 
 // Evaluate returns true for exit status zero, false for one and an error

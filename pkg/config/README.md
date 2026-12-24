@@ -179,6 +179,9 @@ Each evaluation creates a private child under `Parent` and starts the shell dire
 On exit, timeout or cancellation the loader kills remaining jobs and removes the private
 cgroup, including any nested cgroups created by the script. It leaves the parent and sibling
 evaluations alone. Cleanup retries share a one-second deadline across the subtree.
+`CgroupShell.Clock` takes precedence over the loader clock. Standalone evaluations use
+the system clock by default. An independent timeout bounds retries even when the supplied
+clock is frozen or moves backward.
 If cleanup fails for one child, the loader continues removing other children within
 that deadline and returns the errors. If cleanup fails during cancellation, callers
 can use `errors.Is` to check for both causes.
@@ -409,9 +412,10 @@ l := config.NewLoader(config.Options{Logger: adapter{log}})
 Use `WithLogger(ctx, log)` for a per-call logger. An explicit `Options.Logger` takes precedence.
 The loader checks `Enabled` before building fields or measuring load duration.
 
-`Options.Clock` accepts a [Kit clock](../clock) and defaults to `clock.System`. The duration in
+`Options.Clock` accepts a [Kit clock](../clock) and defaults to `clock.System`. The loader also
+passes this clock to a [cgroup shell](#stop-detached-jobs-on-linux) without its own clock. The duration in
 `config.tree.loaded` measures the time between two readings, including reference resolution.
-Use a mock clock for deterministic durations. Shell timeouts, Linux cleanup deadlines and watch
+Use a mock clock for deterministic durations. Shell timeouts, the cleanup time limit and watch
 debounce continue to run even when that clock is frozen.
 
 ## API naming
