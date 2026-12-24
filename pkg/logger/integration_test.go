@@ -151,6 +151,20 @@ func TestEndToEndText(t *testing.T) {
 	}
 }
 
+func TestEndToEndZeroTimestamp(t *testing.T) {
+	for _, format := range []logger.Format{logger.FormatJSON, logger.FormatText} {
+		var out bytes.Buffer
+		log := newLogger(t, logger.Options{
+			OverrideSettings: logger.Settings{Format: format},
+			Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{})},
+		})
+		log.Info("frozen", logger.Str("time", "ignored"))
+		if line := out.String(); strings.Count(line, "time") != 1 || !strings.Contains(line, "0001-01-01T00:00:00") {
+			t.Fatalf("%s event without its zero timestamp: %q", format, line)
+		}
+	}
+}
+
 func TestEndToEndChildren(t *testing.T) {
 	var out bytes.Buffer
 	log := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &out}})

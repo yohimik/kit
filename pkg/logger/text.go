@@ -13,6 +13,10 @@ func newTextEncoder(out *recorder) func(Record) {
 	handler := slog.NewTextHandler(out, &slog.HandlerOptions{ReplaceAttr: textAttribute})
 	return func(record Record) {
 		entry := slog.NewRecord(record.Time, slog.Level(record.Level), record.Message, noProgramCounter)
+		if record.Time.IsZero() {
+			// The handler omits a zero record time. Keep the key for frozen clocks.
+			entry.AddAttrs(slog.Time(timeKey, record.Time))
+		}
 		record.visitFields(func(field Field) {
 			if field.Key != slog.MessageKey {
 				entry.AddAttrs(slog.Any(field.Key, field.Value))
