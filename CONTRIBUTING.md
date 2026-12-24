@@ -193,6 +193,14 @@ Use `TestEndToEnd` as the prefix for integration tests. The [test workflow](.git
 The `check` script covers vet, unit tests, integration tests, comparison correctness tests, the race detector and builds.
 `test:integration` runs only end-to-end tests. `test:benchmarks` verifies the comparison suites without timing them.
 
+`test:tinygo` builds and runs each package's smoke program in [internal/tinygo](pkg/logger/internal/tinygo) with the
+TinyGo image pinned in the [root configuration](dispat.yaml). TinyGo cannot compile the test suites, so extend the
+smoke program when a change must hold under TinyGo. The same program runs as an end-to-end test on Go.
+
+```sh
+dispat exec test:tinygo --for space:pkg --in pkg:logger
+```
+
 Keep benchmarks beside the code they measure. Use `b.ReportAllocs()` and retain allocation budgets.
 Run the package benchmarks and comparisons separately.
 

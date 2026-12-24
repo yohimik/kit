@@ -2,6 +2,7 @@
 
 kit is a collection of Go libraries for building command-line tools, backend services and other applications.
 The configuration decoder and native flag parser avoid reflection to keep Kit friendly to TinyGo.
+CI builds and runs a smoke program for every package with TinyGo.
 
 In our benchmarks, kit was **the fastest of the libraries tested** for both
 [loading JSON into a Go struct](pkg/config/benchmarks) and
