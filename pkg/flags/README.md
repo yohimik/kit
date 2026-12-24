@@ -43,6 +43,21 @@ The adapter ignores missing and unchanged flags. It uses `Value.String()` for sc
 `bound := bindings.Bind(pflagbind.BoundOptions{FlagSet: fs})` once after registration, then call
 `bound.Overrides()` after parsing. Rebind if the command replaces or adds flags. Read the set only while it is stable.
 
+To pass a pflag set where a `flags.Setx` is expected, such as the `Flags` dependency of a [service](../service),
+wrap it in a parser. Register flags before the first `Parse`.
+
+```go
+parser := pflagbind.NewParser(pflagbind.ParserOptions{
+    OverrideSettings: pflagbind.ParserSettings{Names: pflagbind.Bindings{"logLevel": "log-level"}},
+    Dependencies:     pflagbind.ParserDependencies{FlagSet: fs},
+})
+overrides, positional, err := parser.Parse(os.Args[1:])
+```
+
+- `Parse` calls `fs.Parse`, so pflag's rules for short options, interleaved arguments and `--` apply.
+- It returns the overrides of every bound flag set so far and `fs.Args()`.
+- A pflag error such as `pflag.ErrHelp` returns no overrides. A parser without a flag set returns the arguments unconsumed.
+
 ## Combine flags, environment variables and files
 
 Import `context`, `github.com/yohimik/kit/pkg/config` and `github.com/yohimik/kit/pkg/flags`.
