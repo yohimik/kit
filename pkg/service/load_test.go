@@ -527,6 +527,45 @@ func TestEndToEndFatalSettings(t *testing.T) {
 	}
 }
 
+func TestEndToEndPrettyLogSettings(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	path := filepath.Join(t.TempDir(), "worker.json")
+	if err := os.WriteFile(path, []byte(`{"logger": {"format": "pretty", "omitColor": true, "timeFormat": "2006-01-02T15:04:05.000000000Z07:00"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+	s := service.New(service.Options{
+		OverrideSettings: service.Settings{Name: "worker"},
+		Dependencies: service.Dependencies{
+			Clock:  clock.NewMock(clock.MockOptions{Start: stamp}),
+			Config: config.NewLoader(config.Options{OverrideSettings: config.Settings{Path: path}}),
+			Log:    logger.Dependencies{Output: &out},
+		},
+	})
+	defer s.Stop()
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	s.Logger().Info("ready")
+	if got, want := out.String(), "2026-01-02T03:04:05.123456789Z INF ready service=worker\n"; got != want {
+		t.Fatalf("pretty service event %q, want %q", got, want)
+	}
+
+	out.Reset()
+	failing := service.New(service.Options{
+		OverrideSettings: service.Settings{Name: "worker", Logger: service.LogSettings{Format: logger.FormatPretty, IsColorOmitted: true}},
+		Dependencies: service.Dependencies{
+			Config: config.NewLoader(config.Options{OverrideSettings: config.Settings{Path: path + ".missing"}}),
+			Log:    logger.Dependencies{Output: &out},
+		},
+	})
+	defer failing.Stop()
+	if err := failing.Load(); err == nil || !strings.Contains(out.String(), " ERR service.load.failed ") || strings.Contains(out.String(), "\x1b[") {
+		t.Fatalf("pretty load failure: %v, output %q", err, out.String())
+	}
+}
+
 func TestEndToEndEnvironmentOnly(t *testing.T) {
 	var out bytes.Buffer
 	loader := config.NewLoader(config.Options{

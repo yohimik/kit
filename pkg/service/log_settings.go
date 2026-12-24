@@ -11,7 +11,7 @@ import (
 const (
 	invalidIntervalType = "a duration such as 250ms"
 	invalidBatchType    = "a nonnegative event count"
-	invalidFormatType   = "json or text"
+	invalidFormatType   = "json, text or pretty"
 	invalidLevelType    = "trace, debug, info, warn, error, fatal or disabled"
 	minimumBatchSize    = 0
 	minimumInterval     = 0
@@ -22,6 +22,8 @@ const (
 type LogSettings struct {
 	Level          logger.Level  `config:",setter=setLogLevel"`
 	Format         logger.Format `config:",setter=setLogFormat"`
+	TimeFormat     string
+	IsColorOmitted bool          `config:"omitColor"`
 	IsStackOmitted bool          `config:"omitStack,setter=setOmitStack"`
 	BatchSize      int           `config:",setter=setBatchSize"`
 	FlushInterval  time.Duration `config:",setter=setFlushInterval"`
@@ -45,12 +47,20 @@ func setLogLevel(dst *logger.Level) config.Setter {
 func setLogFormat(dst *logger.Format) config.Setter {
 	return func(value any, at string) error {
 		format, isString := value.(string)
-		if !isString || (logger.Format(format) != logger.FormatJSON && logger.Format(format) != logger.FormatText) {
+		if !isString || !isBuiltinFormat(logger.Format(format)) {
 			return config.Wants(at, invalidFormatType)
 		}
 		*dst = logger.Format(format)
 		return nil
 	}
+}
+
+func isBuiltinFormat(format logger.Format) bool {
+	return format == logger.FormatJSON || isConsoleFormat(format)
+}
+
+func isConsoleFormat(format logger.Format) bool {
+	return format == logger.FormatText || format == logger.FormatPretty
 }
 
 func setOmitStack(dst *bool) config.Setter {

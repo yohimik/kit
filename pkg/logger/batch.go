@@ -25,7 +25,7 @@ func (l *Logger) Flush() error {
 	if l == nil {
 		return nil
 	}
-	if backend, ok := l.opts.Backend.(Flushable); ok {
+	if backend, ok := l.opts.Dependencies.Backend.(Flushable); ok {
 		return backend.Flush()
 	}
 	return nil

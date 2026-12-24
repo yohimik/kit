@@ -37,7 +37,7 @@ func (console) Log(level logger.Level, message string, fields ...logger.Field) {
 }
 
 func ExampleWrap() {
-	log := logger.Wrap(logger.WrapOptions{Backend: console{}}).With(logger.Str("queue", "inbox"))
+	log := logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: console{}}}).With(logger.Str("queue", "inbox"))
 	log.Info("ready")
 	log.Warn("retrying")
 	// Output: warn retrying inbox

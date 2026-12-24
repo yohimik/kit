@@ -147,12 +147,48 @@ func TestEndToEndTextStack(t *testing.T) {
 
 func TestEndToEndWrappedBackendStack(t *testing.T) {
 	var backend capture
-	log := logger.Wrap(logger.WrapOptions{Backend: &backend}).With(logger.Str("worker", "queue"))
+	log := logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: &backend}}).With(logger.Str("worker", "queue"))
 	log.Error("failed", logger.Err(errors.New("failed")))
 	if len(backend.fields) != 3 || backend.fields[2].Key != "stack" {
 		t.Fatalf("fields %v", backend.fields)
 	}
 	checkStack(t, backend.fields[2].Value, "TestEndToEndWrappedBackendStack")
+}
+
+func TestEndToEndWrappedBackendWithoutStack(t *testing.T) {
+	var backend capture
+	quiet := logger.WrapOptions{
+		OverrideSettings: logger.WrapSettings{IsStackOmitted: true},
+		Dependencies:     logger.WrapDependencies{Backend: &backend},
+	}
+	failure := logger.Err(errors.New("failed"))
+	logger.Wrap(quiet).With(logger.Str("worker", "queue")).Error("failed", failure)
+	if len(backend.fields) != 2 || backend.fields[1].Key != "error" {
+		t.Fatalf("wrapped backend received %v", backend.fields)
+	}
+	logger.Wrap(quiet).Log(logger.LevelFatal, "explicit", failure, logger.Str("stack", "kept"))
+	if len(backend.fields) != 2 || backend.fields[1].Value != "kept" {
+		t.Fatalf("explicit stack %v", backend.fields)
+	}
+
+	traced := logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: &backend}})
+	quiet.Dependencies.Backend = traced
+	child := logger.Wrap(quiet)
+	if child == traced || logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: child}}) != child || logger.Wrap(quiet) == child {
+		t.Fatal("rewrapping must copy only a logger that still adds traces")
+	}
+	quiet.Dependencies.Backend = child
+	if logger.Wrap(quiet) != child {
+		t.Fatal("a logger without traces was copied again")
+	}
+	child.Error("quiet", failure)
+	if len(backend.fields) != 1 {
+		t.Fatalf("rewrapped logger added %v", backend.fields)
+	}
+	traced.Error("traced", failure)
+	if len(backend.fields) != 2 || backend.fields[1].Key != "stack" {
+		t.Fatalf("original logger lost its trace: %v", backend.fields)
+	}
 }
 
 func TestEndToEndWrappedNilErrorStack(t *testing.T) {

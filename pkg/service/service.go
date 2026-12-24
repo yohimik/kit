@@ -70,7 +70,7 @@ func NewWithContext(ctx context.Context, opts Options) *Service {
 }
 
 func (s *Service) newState(name string, backend logger.Loggerx, settings *config.Tree) *serviceState {
-	log := logger.Wrap(logger.WrapOptions{Backend: backend}).With(logger.Str(serviceKey, name))
+	log := logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: backend}}).With(logger.Str(serviceKey, name))
 	ctx := context.WithValue(s.ctx, nameKey{}, name)
 	ctx = logger.WithLogger(ctx, log)
 	if backend != nil {

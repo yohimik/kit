@@ -2,7 +2,7 @@
 
 Write structured events to an `io.Writer`. Import `github.com/yohimik/kit/pkg/logger`.
 The zero `logger.Options` writes JSON at info and above to standard error.
-Put level, format, stack and batch settings in `OverrideSettings`. Pass the output, clock,
+Put level, format, timestamp, color, stack and batch settings in `OverrideSettings`. Pass the output, clock,
 formatter, transform and error handler through `Dependencies`. The constructor fills missing
 dependencies on its own copy of the options.
 
@@ -116,8 +116,23 @@ logger.GetLogger(ctx).Warn("retrying", logger.Int("attempt", 2))
 ## Choose a format
 
 `FormatJSON` uses zerolog. `FormatText` uses Go's text handler to quote keys and values and keep each event on one line.
-Both reserve `time`, `level` and `message`. Text also reserves `msg`. For repeated keys the last value wins.
-Both write `time` for every event, including the zero time of an unset mock clock.
+`FormatPretty` uses zerolog's console writer for terminals.
+
+```text
+03:04:05 WRN slow tries=2 worker=api
+```
+
+- All three reserve `time`, `level` and `message`. Text also reserves `msg`. For repeated keys the last value wins.
+  Each event carries `time`, including the zero time of an unset mock clock.
+- Pretty output colors the time, level and field names and lists fields in alphabetical order.
+  Set `Settings.IsColorOmitted` or a nonempty `NO_COLOR` variable for plain lines. The logger reads `NO_COLOR` once in `New`
+  and never checks whether the output is a terminal.
+- Pretty output decodes each encoded event again. Use JSON or text for high-volume output.
+- `Settings.TimeFormat` takes a Go time layout such as `time.RFC3339Nano`. When empty, JSON writes RFC 3339 with whole seconds,
+  text writes RFC 3339 with milliseconds and pretty writes the time of day as `15:04:05`.
+  The layout belongs to one logger. It leaves zerolog's process-wide time format and other loggers unchanged.
+  A JSON event with a layout still allocates nothing.
+
 Pass a [Kit clock](../clock) in `Dependencies.Clock` for event timestamps. The default is `clock.System`.
 Each enabled event reads the clock once, before formatting and batching. Children share the same clock.
 Batch deadlines use Go timers, so a frozen mock or cached timestamp cannot delay a flush.
@@ -155,8 +170,10 @@ Hooks must support concurrent calls. A timed flush runs its error hook on the ti
 ## Use another backend
 
 Accept `logger.Loggerx` when you only need `IsEnabled(logger.Level) bool` and `Log(logger.Level, string, ...logger.Field)`.
-Use `logger.Wrap(logger.WrapOptions{Backend: backend})` for child loggers and level shortcuts.
-The zero `WrapOptions` disables logging. The backend receives inherited fields first, followed by
+Use `logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: backend}})` for child loggers and level shortcuts.
+The zero `WrapOptions` disables logging. Set `OverrideSettings: logger.WrapSettings{IsStackOmitted: true}` to pass error and
+fatal events to the backend without an automatic `stack` field. Wrapping a `*Logger` returns it unchanged, or a copy
+without traces when that setting asks for one. The backend receives inherited fields first, followed by
 event fields and any automatic trace. Its `Log` method should return normally at every level so `Fatal` can flush it.
 Copy fields you need to keep after the call. The [examples](example_test.go) use both a custom backend and the default encoder.
 

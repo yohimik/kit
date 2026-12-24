@@ -101,7 +101,9 @@ A `worker.json` file can contain both logger settings and application settings.
   separate. Use `Name()` for the effective name. `Files()` lists the files read, including references.
   Both return nil before a successful load. Concurrent calls share a successful load. A failed load can be retried.
 - Without an injected logger, `Load` applies the `logger` section to `OverrideSettings.Logger`. Use a lower-case level,
-  a `json` or `text` format, a nonnegative event count and a duration such as `250ms`.
+  a `json`, `text` or `pretty` format, a nonnegative event count and a duration such as `250ms`.
+  `logger.timeFormat` takes a Go time layout such as `2006-01-02T15:04:05.999999999Z07:00` and
+  `logger.omitColor` turns off colors in [pretty output](../logger#choose-a-format).
   Unset fields keep the program defaults. The service clock supplies timestamps by default.
 - Set `logger.level` to `fatal` to record only fatal events. Set `logger.omitStack` to `true` to skip automatic
   [error traces](../logger#log-failures). An explicit `false` restores traces even when
@@ -141,7 +143,7 @@ Each method uses the corresponding field in `Options.Dependencies` or the defaul
 `Name()` returns the resolved string. `service.GetName(ctx)` retrieves it from the service context and returns an empty string
 when absent. `logger.GetLogger(ctx)` retrieves the child logger. The child adds a `service` field and leaves its parent unchanged.
 
-Put the name in `OverrideSettings.Name` and the level, format, stack and batch settings in
+Put the name in `OverrideSettings.Name` and the level, format, timestamp, color, stack and batch settings in
 `OverrideSettings.Logger`. To customize the logger built by `Load`, pass a `logger.Dependencies` value
 in `Dependencies.Log`. To supply an existing logger, use `Dependencies.Logger` instead.
 File, environment and flag values can only change settings. The application retains control of the

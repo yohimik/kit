@@ -94,8 +94,9 @@ func (s *Service) reportLoadFailure(cause error, reason string) error {
 		}
 		// Startup must still report invalid batch or format options.
 		var fallback LogSettings
-		if s.opts.Dependencies.Log.Formatter == nil && cfg.Format == logger.FormatText {
-			fallback.Format = logger.FormatText
+		if s.opts.Dependencies.Log.Formatter == nil && isConsoleFormat(cfg.Format) {
+			fallback.Format = cfg.Format
+			fallback.IsColorOmitted = cfg.IsColorOmitted
 		}
 		base, err := s.opts.Dependencies.newLogger(fallback)
 		if err != nil {

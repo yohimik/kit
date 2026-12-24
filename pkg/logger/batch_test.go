@@ -213,7 +213,7 @@ func TestEndToEndBatchOptions(t *testing.T) {
 	if out.calls.Load() != 1 {
 		t.Fatal("single event batch delayed output")
 	}
-	for _, log := range []*logger.Logger{nil, logger.Nop(), logger.Wrap(logger.WrapOptions{Backend: &capture{}})} {
+	for _, log := range []*logger.Logger{nil, logger.Nop(), logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: &capture{}}})} {
 		if err := log.Flush(); err != nil {
 			t.Fatal(err)
 		}

@@ -165,6 +165,66 @@ func TestEndToEndZeroTimestamp(t *testing.T) {
 	}
 }
 
+func TestEndToEndPretty(t *testing.T) {
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		noColor  string
+		settings logger.Settings
+		want     string
+	}{
+		{"plain", "", logger.Settings{IsColorOmitted: true}, "03:04:05 WRN slow tries=2 worker=api\n"},
+		{"NO_COLOR", "1", logger.Settings{}, "03:04:05 WRN slow tries=2 worker=api\n"},
+		{"layout", "", logger.Settings{IsColorOmitted: true, TimeFormat: time.DateOnly}, "2026-01-02 WRN slow tries=2 worker=api\n"},
+		{"color", "", logger.Settings{}, "\x1b[90m03:04:05\x1b[0m \x1b[33mWRN\x1b[0m"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", tc.noColor)
+			var out bytes.Buffer
+			tc.settings.Format = logger.FormatPretty
+			log := newLogger(t, logger.Options{
+				OverrideSettings: tc.settings,
+				Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+			})
+			log.With(logger.Str("worker", "api")).Warn("slow", logger.Int("tries", 2), logger.Str("time", "ignored"))
+			if got := out.String(); !strings.HasPrefix(got, tc.want) || strings.Count(got, "\n") != 1 || strings.Contains(got, "ignored") {
+				t.Fatalf("pretty event %q, want prefix %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEndToEndTimeFormat(t *testing.T) {
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+	var seconds bytes.Buffer
+	source := clock.NewMock(clock.MockOptions{Start: stamp})
+	plain := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &seconds, Clock: source}})
+	for _, format := range []logger.Format{logger.FormatJSON, logger.FormatText, logger.FormatPretty} {
+		var out bytes.Buffer
+		log := newLogger(t, logger.Options{
+			OverrideSettings: logger.Settings{Format: format, TimeFormat: time.RFC3339Nano, IsColorOmitted: true},
+			Dependencies:     logger.Dependencies{Output: &out, Clock: source},
+		})
+		log.Info("precise")
+		plain.Info("default")
+		if line := out.String(); strings.Count(line, "2026-01-02T03:04:05.123456789Z") != 1 {
+			t.Fatalf("%s event without nanoseconds: %q", format, line)
+		}
+	}
+	if got := seconds.String(); strings.Count(got, `"time":"2026-01-02T03:04:05Z"`) != 3 {
+		t.Fatalf("another logger's layout changed the default: %q", got)
+	}
+	source.Set(time.Time{})
+	var zero bytes.Buffer
+	newLogger(t, logger.Options{
+		OverrideSettings: logger.Settings{Format: logger.FormatText, TimeFormat: time.DateOnly},
+		Dependencies:     logger.Dependencies{Output: &zero, Clock: source},
+	}).Info("frozen")
+	if !strings.Contains(zero.String(), "time=0001-01-01\n") {
+		t.Fatalf("zero text timestamp ignored the layout: %q", zero.String())
+	}
+}
+
 func TestEndToEndChildren(t *testing.T) {
 	var out bytes.Buffer
 	log := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &out}})

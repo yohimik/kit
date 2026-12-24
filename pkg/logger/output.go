@@ -18,13 +18,15 @@ type Format string
 const (
 	FormatJSON Format = "json"
 	FormatText Format = "text"
+	// FormatPretty writes colored console lines for people to read.
+	FormatPretty Format = "pretty"
 
 	defaultFormat Format = ""
 )
 
 const (
 	invalidLevelFormat        = "logger: unsupported minimum level %d"
-	invalidFormatMessage      = "logger: format must be json or text"
+	invalidFormatMessage      = "logger: format must be json, text or pretty"
 	conflictingFormatsMessage = "logger: choose either Format or Formatter"
 	writeFailureMessage       = "logger: cannot write event"
 	invalidBatchSizeMessage   = "logger: batch size cannot be negative"
@@ -61,6 +63,12 @@ type Options struct {
 type Settings struct {
 	Level  Level
 	Format Format
+	// TimeFormat is a time layout such as time.RFC3339Nano for event timestamps.
+	// Empty writes RFC 3339 seconds in JSON, RFC 3339 milliseconds in text
+	// and the time of day in pretty output.
+	TimeFormat string
+	// IsColorOmitted writes pretty events without ANSI colors, as a nonempty NO_COLOR does.
+	IsColorOmitted bool
 	// IsStackOmitted suppresses automatic stack traces for error and fatal events.
 	IsStackOmitted bool
 	// BatchSize is the maximum events per write. Zero and one write immediately.
@@ -92,7 +100,10 @@ func New(opts Options) (*Logger, error) {
 		return nil, err
 	}
 	r.encode = encode
-	return &Logger{opts: WrapOptions{Backend: r}, isStackOmitted: opts.OverrideSettings.IsStackOmitted}, nil
+	return &Logger{opts: WrapOptions{
+		OverrideSettings: WrapSettings{IsStackOmitted: opts.OverrideSettings.IsStackOmitted},
+		Dependencies:     WrapDependencies{Backend: r},
+	}}, nil
 }
 
 func (s Settings) validate() error {
@@ -163,6 +174,8 @@ func (r *recorder) newEncoder() (func(Record), error) {
 		return newJSONEncoder(r), nil
 	case FormatText:
 		return newTextEncoder(r), nil
+	case FormatPretty:
+		return newPrettyEncoder(r), nil
 	default:
 		return nil, errors.New(invalidFormatMessage)
 	}

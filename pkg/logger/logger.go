@@ -68,25 +68,44 @@ type Loggerx interface {
 
 // Logger adds child fields and level shortcuts to a backend. Its zero value is silent.
 type Logger struct {
-	opts           WrapOptions
-	fields         []Field
-	isStackOmitted bool
+	opts   WrapOptions
+	fields []Field
 }
 
-// WrapOptions supplies a backend for an application logger.
+// WrapOptions configures the wrapper around an application logger. Its zero value disables logging.
 type WrapOptions struct {
+	OverrideSettings WrapSettings
+	Dependencies     WrapDependencies
+}
+
+// WrapSettings controls what the wrapper adds to events.
+type WrapSettings struct {
+	// IsStackOmitted suppresses automatic stack traces for error and fatal events.
+	IsStackOmitted bool
+}
+
+// WrapDependencies supplies the backend that receives events.
+type WrapDependencies struct {
+	// Backend remains owned by the caller. Nil disables logging.
 	Backend Loggerx
 }
 
-// Wrap gives an application logger the same API as New. A nil backend disables logging.
+// Wrap gives an application logger the same API as New. A *Logger backend is
+// returned as is, or as a copy without traces when IsStackOmitted asks for one.
 func Wrap(opts WrapOptions) *Logger {
-	if log, ok := opts.Backend.(*Logger); ok {
-		if log == nil {
-			return Nop()
-		}
+	log, isLogger := opts.Dependencies.Backend.(*Logger)
+	if !isLogger {
+		return &Logger{opts: opts}
+	}
+	if log == nil {
+		return Nop()
+	}
+	if !opts.OverrideSettings.IsStackOmitted || log.opts.OverrideSettings.IsStackOmitted {
 		return log
 	}
-	return &Logger{opts: opts}
+	child := *log
+	child.opts.OverrideSettings.IsStackOmitted = opts.OverrideSettings.IsStackOmitted
+	return &child
 }
 
 // Nop returns a logger that disables every level.
@@ -94,12 +113,12 @@ func Nop() *Logger { return &Logger{} }
 
 // IsEnabled reports whether the backend accepts events at level.
 func (l *Logger) IsEnabled(level Level) bool {
-	return l != nil && l.opts.Backend != nil && level >= LevelTrace && level <= LevelFatal && l.opts.Backend.IsEnabled(level)
+	return l != nil && l.opts.Dependencies.Backend != nil && level >= LevelTrace && level <= LevelFatal && l.opts.Dependencies.Backend.IsEnabled(level)
 }
 
 // With returns a child with a snapshot of the supplied fields. Values are shallow copies.
 func (l *Logger) With(fields ...Field) *Logger {
-	if l == nil || len(fields) == noFields || l.opts.Backend == nil {
+	if l == nil || len(fields) == noFields || l.opts.Dependencies.Backend == nil {
 		return l
 	}
 	child := *l
@@ -122,10 +141,10 @@ func (l *Logger) log(level Level, message string, fields []Field) {
 	case len(l.fields) != noFields:
 		fields = slices.Concat(l.fields, fields)
 	}
-	if level >= LevelError && !l.isStackOmitted {
+	if level >= LevelError && !l.opts.OverrideSettings.IsStackOmitted {
 		fields = appendErrorStack(fields)
 	}
-	l.opts.Backend.Log(level, message, fields...)
+	l.opts.Dependencies.Backend.Log(level, message, fields...)
 }
 
 // Trace records one operation.
@@ -155,7 +174,7 @@ type loggerKey struct{}
 
 // WithLogger returns a derived context. A nil logger masks any inherited logger.
 func WithLogger(ctx context.Context, log Loggerx) context.Context {
-	return context.WithValue(ctx, loggerKey{}, Wrap(WrapOptions{Backend: log}))
+	return context.WithValue(ctx, loggerKey{}, Wrap(WrapOptions{Dependencies: WrapDependencies{Backend: log}}))
 }
 
 // LookupLogger distinguishes an absent logger from explicitly disabled logging.

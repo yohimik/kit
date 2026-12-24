@@ -6,6 +6,12 @@ import (
 	"github.com/rs/zerolog"
 )
 
+const (
+	defaultTimeFormat = ""
+	timeBufferBytes   = 64
+	emptyTimeBytes    = 0
+)
+
 type jsonWriter struct{ out *recorder }
 
 // The destination handles failures locally so zerolog's global hook stays untouched.
@@ -15,12 +21,26 @@ func (w jsonWriter) Write(line []byte) (int, error) {
 }
 
 func newJSONEncoder(out *recorder) func(Record) {
-	log := zerolog.New(jsonWriter{out: out})
+	return newEventEncoder(zerolog.New(jsonWriter{out: out}), out.opts.OverrideSettings.TimeFormat)
+}
+
+func newEventEncoder(log zerolog.Logger, layout string) func(Record) {
 	return func(record Record) {
-		event := log.Log().Str(levelKey, record.Level.String()).Time(timeKey, record.Time).Str(messageKey, record.Message)
+		event := appendTime(log.Log().Str(levelKey, record.Level.String()), record.Time, layout)
+		event.Str(messageKey, record.Message)
 		record.visitFields(func(field Field) { appendValue(event, field) })
 		event.Send()
 	}
+}
+
+// Zerolog reads its time layout from a process-wide variable. Format a
+// configured layout here so loggers with different layouts can coexist.
+func appendTime(event *zerolog.Event, stamp time.Time, layout string) *zerolog.Event {
+	if layout == defaultTimeFormat {
+		return event.Time(timeKey, stamp)
+	}
+	var buffer [timeBufferBytes]byte
+	return event.Bytes(timeKey, stamp.AppendFormat(buffer[:emptyTimeBytes], layout))
 }
 
 func appendValue(event *zerolog.Event, field Field) {
