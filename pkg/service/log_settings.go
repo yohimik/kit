@@ -12,6 +12,7 @@ const (
 	invalidIntervalType = "a duration such as 250ms"
 	invalidBatchType    = "a nonnegative event count"
 	invalidFormatType   = "json or text"
+	invalidLevelType    = "trace, debug, info, warn, error, fatal or disabled"
 	minimumBatchSize    = 0
 	minimumInterval     = 0
 )
@@ -34,7 +35,7 @@ func setLogLevel(dst *logger.Level) config.Setter {
 		}
 		level, err := logger.ParseLevel(name)
 		if err != nil {
-			return err
+			return config.Wants(at, invalidLevelType)
 		}
 		*dst = level
 		return nil

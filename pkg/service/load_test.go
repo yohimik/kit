@@ -198,6 +198,25 @@ func TestEndToEndInvalidLoggerSettings(t *testing.T) {
 	}
 }
 
+func TestEndToEndInvalidLogLevelNamesKey(t *testing.T) {
+	for _, source := range []config.Options{
+		{OverrideSettings: config.Settings{Path: "app.json"}, Dependencies: config.Dependencies{ReadFile: func(string) ([]byte, error) {
+			return []byte(`{"logger":{"level":"private"}}`), nil
+		}}},
+		{OverrideSettings: config.Settings{Flags: config.Overrides{"logger.level": "private"}}},
+	} {
+		s := service.New(service.Options{Dependencies: service.Dependencies{
+			Config: config.NewLoader(source),
+			Log:    logger.Dependencies{Output: io.Discard},
+		}})
+		err := s.Load()
+		s.Stop()
+		if err == nil || !strings.Contains(err.Error(), "logger.level: wants trace, debug") || strings.Contains(err.Error(), "private") {
+			t.Fatalf("invalid level: %v", err)
+		}
+	}
+}
+
 func TestEndToEndConcurrentLoad(t *testing.T) {
 	var calls atomic.Int32
 	loader := config.NewLoader(config.Options{
