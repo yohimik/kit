@@ -1,5 +1,15 @@
 # Changelog
 
+## pkg/pubsub/v1.0.0-rc.1 (2026-12-24)
+
+### Fixes
+
+- build and match function handlers under TinyGo ([46931c3](https://github.com/yohimik/kit/commit/46931c30bb0bf11428b8abb7cfebb6d9fddb9b34))
+  TinyGo could not compile the hash/maphash import, and Unsubscribe never
+  found a saved function there. Hash text keys with seeded FNV-1a and
+  compare functions by their closure and code pointers on TinyGo.
+
+
 ## pkg/pubsub/v1.0.0-rc.0 (2026-12-24)
 
 ### Breaking Changes

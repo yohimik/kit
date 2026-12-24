@@ -1,5 +1,22 @@
 # Changelog
 
+## pkg/logger/v1.0.0-rc.1 (2026-12-24)
+
+### Features
+
+- add lazy fields and a fields-first JSON order ([31f8c4d](https://github.com/yohimik/kit/commit/31f8c4d0b9a03b270352dce97f06824bde94b047))
+  Add Lazy, which builds a value only for an enabled level, and
+  Settings.AreFieldsFirst, which writes level, fields, time and message.
+
+### Fixes
+
+- leave nil errors and empty traces out of events ([31f8c4d](https://github.com/yohimik/kit/commit/31f8c4d0b9a03b270352dce97f06824bde94b047))
+  Err(nil) and NamedErr(key, nil) wrote "error":null and replaced an
+  inherited error. They now add nothing, as zerolog does. An automatic
+  stack field is skipped when the toolchain reports no frames, which
+  TinyGo rendered as " .:0".
+
+
 ## pkg/logger/v1.0.0-rc.0 (2026-12-24)
 
 ### Breaking Changes

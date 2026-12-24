@@ -1,5 +1,17 @@
 # Changelog
 
+## pkg/service/v1.0.0-rc.1 (2026-12-24)
+
+### Features
+
+- read logger.fieldsFirst in service settings ([e77588b](https://github.com/yohimik/kit/commit/e77588b884a3180a059183e5214db219038aae01))
+
+### Dependencies
+
+- [logger](https://github.com/yohimik/kit/releases/tag/pkg/logger/v1.0.0-rc.1): 1.0.0-rc.0 -> 1.0.0-rc.1
+- [pubsub](https://github.com/yohimik/kit/releases/tag/pkg/pubsub/v1.0.0-rc.1): 1.0.0-rc.0 -> 1.0.0-rc.1
+
+
 ## pkg/service/v1.0.0-rc.0 (2026-12-24)
 
 ### Breaking Changes
