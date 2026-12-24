@@ -14,6 +14,7 @@ const (
 	underscoreByte                 = '_'
 	envWordSeparator               = "_"
 	keyWordSeparator               = "-"
+	emptyEnvPrefix                 = ""
 	unmatchedEnvErrorFormat        = "env binding: %s sets no configuration key; the %s variables that do are %s"
 	duplicateEnvBindingErrorFormat = "env binding: keys %q and %q both bind %s"
 )
@@ -29,7 +30,8 @@ type EnvBindingSettings struct {
 	// Prefix limits matching to a namespace such as APP_. Empty matches every variable.
 	Prefix string
 	Keys   []string
-	// IsStrict rejects unmatched variables within Prefix. Otherwise they produce warnings.
+	// IsStrict rejects unmatched variables within Prefix. Otherwise they produce
+	// warnings, except with an empty Prefix, which would report the whole environment.
 	IsStrict bool
 	// KeyDelim must match the loader delimiter and defaults to DefaultKeyDelim.
 	KeyDelim string
@@ -92,7 +94,7 @@ func (b EnvBinding) Overrides(ctx context.Context) (Overrides, error) {
 	}
 
 	var out Overrides
-	isReportingUnmatched := b.OverrideSettings.IsStrict || log.Enabled(LevelWarn)
+	isReportingUnmatched := b.isReportingUnmatched(log)
 	var unmatched []string
 	for _, pair := range environ {
 		name, value, ok := strings.Cut(pair, envAssignmentSeparator)
@@ -126,6 +128,12 @@ func (b EnvBinding) Overrides(ctx context.Context) (Overrides, error) {
 		}
 	}
 	return out, nil
+}
+
+// Without a prefix every other process variable is unmatched. Naming them
+// all in warnings would log the environment, so only strict mode reports them.
+func (b EnvBinding) isReportingUnmatched(log Loggerx) bool {
+	return b.OverrideSettings.IsStrict || (b.OverrideSettings.Prefix != emptyEnvPrefix && log.Enabled(LevelWarn))
 }
 
 func (b EnvBinding) bindKeys(ctx context.Context) (map[string]string, error) {

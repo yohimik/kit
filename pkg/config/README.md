@@ -352,6 +352,9 @@ back into key levels is where an automatic binding has to guess whether `LOG_LEV
 the guess is wrong for somebody. `IsStrict` makes a prefixed variable that no declared key answers to an error, which
 turns a typo in a deployment manifest into a failure at startup. With strict mode off and warning logs disabled,
 the loader skips unmatched variables without collecting or sorting their names.
+An empty `Prefix` claims every variable. Without strict mode the binding then reports no unmatched variables,
+so the rest of the process environment stays out of the logs. Strict mode with an empty prefix rejects any
+variable that is not bound, which only suits a fixed `Environ` slice.
 
 Use `ReadSettings` to apply flags after environment values, including when their key spelling or nesting differs.
 `MergeOverrides` overlays exact keys only. When preparing a process environment, call `ValidateEnv` before

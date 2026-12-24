@@ -147,6 +147,26 @@ func TestEnvBindingStrictRefusesATypo(t *testing.T) {
 	}
 }
 
+func TestEndToEndEmptyPrefixKeepsEnvironmentOutOfLogs(t *testing.T) {
+	environ := []string{"PATH=/usr/bin", "NAME=worker", "SECRET_TOKEN=hidden"}
+	binding := EnvBinding{
+		OverrideSettings: EnvBindingSettings{Keys: []string{"name"}},
+		Dependencies:     EnvBindingDependencies{Environ: environ},
+	}
+	rec := newRecorder(LevelTrace)
+	settings, _, err := NewLoader(Options{}).ReadSettings(WithLogger(t.Context(), rec), "", Sources{Environment: binding})
+	if err != nil || settings["name"] != "worker" {
+		t.Fatalf("settings = %v, %v", settings, err)
+	}
+	if unmatched, isReported := rec.first(EventEnvUnmatched); isReported {
+		t.Fatalf("reported %v from an unprefixed environment", unmatched.fields)
+	}
+	binding.OverrideSettings.IsStrict = true
+	if _, err := binding.Overrides(t.Context()); err == nil || !strings.Contains(err.Error(), "PATH") || strings.Contains(err.Error(), "hidden") {
+		t.Fatalf("strict unprefixed binding: %v", err)
+	}
+}
+
 func TestEnvBindingStrictReportsTheSameTypoEveryTime(t *testing.T) {
 	b := appBinding("APP_ZZZ=1", "APP_AAA=2", "APP_MMM=3")
 	b.OverrideSettings.IsStrict = true
