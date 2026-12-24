@@ -449,3 +449,33 @@ func TestEndToEndConditionCleanupErrorOnCancel(t *testing.T) {
 		}
 	}
 }
+
+var errOwnRefWording = errors.New("$ref must name another config file, or a list of them")
+
+// An application keeps its own wording by replacing the cause and keeping the file and key.
+func rewordConditionsOff(err error) error {
+	var location *KeyError
+	if !errors.Is(err, ErrConditionsOff) || !errors.As(err, &location) {
+		return err
+	}
+	for inner := location; errors.As(location.Err, &inner); {
+		location = inner
+	}
+	return &KeyError{File: location.File, Key: location.Key, Err: errOwnRefWording}
+}
+
+func TestEndToEndApplicationRewordsConditionsOff(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"server":{"$ref":"server.json"}}`})
+	nested := writeFile(t, fileFixture{dir: dir, name: "server.json", body: `{"$ref":{"if":"true","then":"app.json"}}`})
+	_, err := NewLoader(Options{}).ReadTree(t.Context(), path)
+	reworded := rewordConditionsOff(err)
+	want := nested + ": the document: " + errOwnRefWording.Error()
+	if reworded.Error() != want || !errors.Is(reworded, errOwnRefWording) {
+		t.Fatalf("reworded %q from %v, want %q", reworded, err, want)
+	}
+	missing := errors.New("unrelated")
+	if rewordConditionsOff(missing) != missing || rewordConditionsOff(ErrConditionsOff) != ErrConditionsOff {
+		t.Fatal("an unrelated error was reworded")
+	}
+}
