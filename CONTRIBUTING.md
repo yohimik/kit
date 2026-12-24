@@ -69,9 +69,7 @@ Leave unrelated code and its comments alone.
 
 - Follow dependency inversion. Let the code that uses a dependency define the smallest interface
   it needs. Supply implementations through constructor options. Keep third-party types and setup
-  in adapters or at the application entry point. Store the options together and fill missing
-  dependencies in the constructor, preserving explicit values and caller-owned resources.
-
+  in adapters or at the application entry point.
 - Name behavioral interfaces with an adjective describing their capability or an `x` suffix, such as
   `Configurable` or `Loggerx`. Name implementations for their responsibility, such as `nopLogger`.
   Parameter structs follow the Go rules below.
@@ -113,18 +111,39 @@ Leave unrelated code and its comments alone.
 
 ### Go
 
-- Use ordinary Go composition and define interfaces at the boundary that consumes them.
-- Export an options struct for each public implementation of an interface. Use `Options` when
-  the package has one primary constructor and a specific name such as `CachedOptions` when
-  implementations need different settings. Pass all construction settings in that one struct,
-  even when there is only one setting today. Keep a caller's `context.Context` first and separate.
-  Use keyed literals so adding an option leaves existing calls valid. Document zero values and
-  which inputs are copied or retained. Use ordinary parameters for operations on a constructed value.
-- When a constructor takes both settings and runtime dependencies, group them in `Options`.
-  Put values such as levels and timeouts in `OverrideSettings Settings`. Put clocks, writers,
-  parsers and callbacks in `Dependencies Dependencies`. Export both types and prefix their names
-  for additional implementations, as in `EnvBindingSettings` and `EnvBindingDependencies`.
-  Decode configuration only into settings. Keep options with a single purpose flat.
+#### Constructor options and dependency inversion
+
+Every Go package follows the same constructor convention. Export one options struct per public
+implementation and pass it by value, even when it has only one field. Keep a caller's
+`context.Context` first and separate. Use ordinary parameters for operations on a constructed value.
+
+Use this shape whenever a constructor accepts both settings and runtime dependencies.
+
+```go
+type Options struct {
+	OverrideSettings Settings
+	Dependencies     Dependencies
+}
+```
+
+- Put configurable values such as levels, timeouts and batch sizes in `Settings`. Decode files,
+  environment variables and flags only into settings. These sources must never replace dependencies.
+- Put clocks, writers, parsers and hooks in `Dependencies`. Use the smallest interface the consumer needs,
+  such as `io.Writer` or `clock.Clockx`. Reuse an existing interface when it fits, or define one
+  in the consuming package. Pass callbacks directly when a function is sufficient.
+- Store the options together on the implementation. Apply defaults to the constructor's copy,
+  fill only missing dependencies and preserve explicit settings and caller-owned resources.
+  Document zero values and which inputs are copied or retained.
+- Use keyed literals so adding an option leaves existing calls valid. Keep single-purpose options
+  flat. For additional implementations, prefix the exported types consistently, as in
+  `EnvBindingOptions`, `EnvBindingSettings` and `EnvBindingDependencies`.
+
+See [logger](pkg/logger/output.go) for a constructor and [service](pkg/service/options.go) for
+an example of passing dependencies between packages.
+
+#### Types and functions
+
+- Use ordinary Go composition.
 - Name structs with nouns that describe their responsibility. Use Go's exported and unexported
   casing conventions.
 - Start constructor names with `New` for exported functions or `new` for unexported functions,
