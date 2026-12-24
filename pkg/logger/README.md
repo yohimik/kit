@@ -164,3 +164,29 @@ Use a representative writer to measure the cost of output in your application.
 dispat exec bench --for space:pkg --in pkg:logger
 dispat exec compare --for space:pkg --in pkg:logger
 ```
+
+### Compare writer synchronization
+
+[`BenchmarkRecorderWrite`](vyukov_test.go) sends pre-encoded events through the production mutex and
+a test-only Vyukov-style ring. Both call the same batching code. The ring has 64 slots with sequence
+numbers. One producer drains ready entries while other producers wait for their own write results.
+A full ring falls back to the recorder mutex. Each call finishes using the encoder's buffer before returning.
+
+```sh
+go test ./pkg/logger -run '^$' -bench '^BenchmarkRecorderWrite$' -benchmem -benchtime=250ms -count=5 -cpu=10
+```
+
+The table shows median ns/op over five runs on an Apple M5, macOS arm64, Go 1.27.5.
+Parallel runs use ten writers. Both paths reported 0 B/op and 0 allocs/op after setup.
+Both variants ran in one binary based on `0490de6` with writer blob `befde7f` and benchmark blob `c57fd73`.
+
+| Destination | Event bytes | Batch size | Serial mutex | Serial ring | Parallel mutex | Parallel ring |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `io.Discard` | 128 | 1 | 5.65 | 12.67 | 72.89 | 150.5 |
+| `io.Discard` | 128 | 64 | 6.98 | 14.16 | 102.8 | 185.5 |
+| `io.Discard` | 4096 | 64 | 44.26 | 50.68 | 137.0 | 283.8 |
+| `os.DevNull` | 128 | 1 | 640.1 | 651.8 | 867.6 | 973.4 |
+| `os.DevNull` | 128 | 64 | 17.84 | 25.13 | 98.99 | 182.3 |
+
+The mutex was faster in each workload. The 64 KiB limit caps the 4096-byte workload at 16 events per write.
+The device rows include a system call per output write. Neither destination measures disk or network latency.

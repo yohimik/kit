@@ -42,6 +42,10 @@ func (r *recorder) write(line []byte) {
 func (r *recorder) Write(line []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.writeLocked(line)
+}
+
+func (r *recorder) writeLocked(line []byte) (int, error) {
 	if r.cfg.BatchSize <= singleEvent {
 		return r.writeOutput(line)
 	}
