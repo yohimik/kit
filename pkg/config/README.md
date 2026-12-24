@@ -458,6 +458,12 @@ moves the watches with it. `Start` returns an error if a required directory cann
 If a reload fails to read the configuration or install a new watch, `OnError` receives the error and the
 previous value and watch set stay active. Callbacks run serially and must not call `Close`.
 
+A reported file that is a symbolic link is followed: the watcher also watches the directory of its target and reloads
+when the link, or a link it passes through in the same directory, starts pointing elsewhere. This covers a file linked
+from another directory and the Kubernetes ConfigMap and Secret mount layout, which swaps a `..data` link beside the
+file. `Files` still reports the paths the loader returned. A symlinked parent directory swapped from above is not
+detected.
+
 Pass `watch.Watcherx[T]` to consumers of the live value. A load that starts with no files creates no filesystem
 watcher or persistent worker. If a successful reload drops the last file, the watcher releases its filesystem
 resources and workers. The last value stays available and `Done` closes on cancellation or `Close`.
@@ -465,7 +471,7 @@ When shutdown interrupts a reload, cancellation alone is expected. Check the err
 `Close` for additional failures, such as a condition that could not clean up its cgroup.
 This also works after the parent context has canceled the watcher.
 A reload evaluates the conditions again. Changes to the process environment or to files read only
-by scripts do not trigger a reload. Only the files reported by the loader are watched.
+by scripts do not trigger a reload. Only the files reported by the loader and the targets of linked files are watched.
 
 ## Performance
 

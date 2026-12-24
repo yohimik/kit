@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -75,6 +76,9 @@ type Watcher[T any] struct {
 	files        []string
 	trackedFiles map[string]struct{}
 	watchedDirs  map[string]struct{}
+	// links maps each reported symbolic link to its resolved target, or to
+	// emptyPath while it dangles.
+	links map[string]string
 }
 
 // Start loads synchronously and returns an error if any required directory
@@ -187,7 +191,7 @@ func (w *Watcher[T]) run(ctx context.Context) {
 			if !ok {
 				return
 			}
-			if !w.isWatched(event.Name) {
+			if !w.isWatched(event.Name) && !w.isAnyLinkRetargeted() {
 				continue
 			}
 			if w.opts.OverrideSettings.Debounce < unsetDuration {
@@ -271,18 +275,47 @@ func isCancellationOnly(err, canceled error) bool {
 	return true
 }
 
-func (w *Watcher[T]) retarget(value T, files []string) error {
-	dirs := make(map[string]struct{}, len(files))
-	tracked := make(map[string]struct{}, len(files))
+// watchPlan is the watch set derived from the files one load reported.
+type watchPlan struct {
+	dirs    map[string]struct{}
+	tracked map[string]struct{}
+	links   map[string]string
+}
+
+// A link swapped from another directory, as in a Kubernetes volume, changes
+// no tracked name in the link's directory, so its target is watched as well.
+func newWatchPlan(files []string) watchPlan {
+	plan := watchPlan{
+		dirs:    make(map[string]struct{}, len(files)),
+		tracked: make(map[string]struct{}, len(files)),
+		links:   make(map[string]string),
+	}
 	for _, path := range files {
 		abs := clean(path)
-		tracked[abs] = struct{}{}
-		dirs[filepath.Dir(abs)] = struct{}{}
+		plan.track(abs)
+		if !isSymlink(abs) {
+			continue
+		}
+		target := resolveLink(abs)
+		plan.links[abs] = target
+		if target != emptyPath {
+			plan.track(target)
+		}
 	}
+	return plan
+}
+
+func (p watchPlan) track(path string) {
+	p.tracked[path] = struct{}{}
+	p.dirs[filepath.Dir(path)] = struct{}{}
+}
+
+func (w *Watcher[T]) retarget(value T, files []string) error {
+	plan := newWatchPlan(files)
 
 	// Keep the previous snapshot and its watches until every new watch exists.
 	var added []string
-	for _, dir := range config.SortedKeys(dirs) {
+	for _, dir := range config.SortedKeys(plan.dirs) {
 		if _, ok := w.watchedDirs[dir]; ok {
 			continue
 		}
@@ -292,7 +325,8 @@ func (w *Watcher[T]) retarget(value T, files []string) error {
 		w.watchedDirs[dir] = struct{}{}
 		added = append(added, dir)
 	}
-	w.trackedFiles = tracked
+	w.trackedFiles = plan.tracked
+	w.links = plan.links
 	w.mu.Lock()
 	w.value = value
 	w.files = append([]string(nil), files...)
@@ -300,7 +334,7 @@ func (w *Watcher[T]) retarget(value T, files []string) error {
 
 	var retired []string
 	for dir := range w.watchedDirs {
-		if _, ok := dirs[dir]; !ok {
+		if _, ok := plan.dirs[dir]; !ok {
 			retired = append(retired, dir)
 		}
 	}
@@ -334,6 +368,31 @@ func (w *Watcher[T]) reportWatchError(err error) {
 func (w *Watcher[T]) isWatched(path string) bool {
 	_, ok := w.trackedFiles[clean(path)]
 	return ok
+}
+
+// Without links this returns before any system call.
+func (w *Watcher[T]) isAnyLinkRetargeted() bool {
+	for link, target := range w.links {
+		if resolveLink(link) != target {
+			return true
+		}
+	}
+	return false
+}
+
+// Only the file's own entry counts, so a path under a linked ancestor such as
+// /var on macOS is not treated as a link.
+func isSymlink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().Type() == os.ModeSymlink
+}
+
+func resolveLink(path string) string {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return emptyPath
+	}
+	return target
 }
 
 func clean(path string) string {

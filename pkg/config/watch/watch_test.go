@@ -954,3 +954,135 @@ func TestEndToEndWatchOptionDefaults(t *testing.T) {
 		t.Fatal("watcher lost shutdown logging or retained its dependencies")
 	}
 }
+
+// resolvedTempDir avoids a linked ancestor such as /var on macOS, so watch
+// paths read through the link and through its target compare equal.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symbolic links are unavailable: %v", err)
+	}
+}
+
+// swapLink repoints a link atomically, as the Kubernetes volume writer does.
+func swapLink(t *testing.T, link, target string) {
+	t.Helper()
+	tmp := link + "_tmp"
+	if err := os.Symlink(target, tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEndToEndReloadThroughKubernetesVolumeSwap(t *testing.T) {
+	for _, isOldTargetRemoved := range []bool{true, false} {
+		dir := resolvedTempDir(t)
+		data, first, second := filepath.Join(dir, "..data"), filepath.Join(dir, "..ts1"), filepath.Join(dir, "..ts2")
+		path := filepath.Join(dir, "app.json")
+		writeFile(t, filepath.Join(first, "app.json"), `{"name": "first"}`)
+		symlink(t, "..ts1", data)
+		symlink(t, filepath.Join("..data", "app.json"), path)
+		seen := newUpdates()
+		w := start(t.Context(), t, Options[appConfig]{
+			OverrideSettings: Settings{Debounce: testDebounce},
+			Dependencies:     Dependencies[appConfig]{Load: loader(path), OnUpdate: seen.on},
+		})
+
+		writeFile(t, filepath.Join(second, "app.json"), `{"name": "second"}`)
+		swapLink(t, data, "..ts2")
+		if isOldTargetRemoved {
+			if err := os.RemoveAll(first); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := seen.next(t).Name; got != "second" {
+			t.Fatalf("removed %v: update = %q", isOldTargetRemoved, got)
+		}
+		watched := w.fs.WatchList()
+		if files := w.Files(); !slices.Equal(files, []string{path}) || !slices.Contains(watched, dir) || !slices.Contains(watched, second) || slices.Contains(watched, first) {
+			t.Fatalf("removed %v: files %v, watches %v", isOldTargetRemoved, files, watched)
+		}
+	}
+}
+
+func TestEndToEndReloadThroughLinkToAnotherDirectory(t *testing.T) {
+	dir, other := resolvedTempDir(t), resolvedTempDir(t)
+	target, path := filepath.Join(other, "app.json"), filepath.Join(dir, "app.json")
+	writeFile(t, target, `{"name": "first"}`)
+	symlink(t, target, path)
+	seen := newUpdates()
+	start(t.Context(), t, Options[appConfig]{
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies:     Dependencies[appConfig]{Load: loader(path), OnUpdate: seen.on},
+	})
+
+	writeFile(t, target, `{"name": "written"}`)
+	if got := seen.next(t).Name; got != "written" {
+		t.Fatalf("in-place write: %q", got)
+	}
+	replaceFile(t, target, `{"name": "replaced"}`)
+	if got := seen.next(t).Name; got != "replaced" {
+		t.Fatalf("atomic replace: %q", got)
+	}
+}
+
+func TestEndToEndRegularFileRecordsNoLinks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.json")
+	writeFile(t, path, `{"name": "first"}`)
+	w := start(t.Context(), t, Options[appConfig]{Dependencies: Dependencies[appConfig]{Load: loader(path)}})
+	if watched := w.fs.WatchList(); len(w.links) != 0 || !slices.Equal(watched, []string{clean(dir)}) {
+		t.Fatalf("links %v, watches %v", w.links, watched)
+	}
+}
+
+func TestEndToEndDanglingLinkKeepsLastGoodValue(t *testing.T) {
+	dir, other := resolvedTempDir(t), resolvedTempDir(t)
+	target, path := filepath.Join(other, "app.json"), filepath.Join(dir, "app.json")
+	writeFile(t, target, `{"name": "good"}`)
+	symlink(t, target, path)
+	seen := newUpdates()
+	failures := make(chan error, updateBufferSize)
+	w := start(t.Context(), t, Options[appConfig]{
+		OverrideSettings: Settings{Debounce: testDebounce},
+		Dependencies: Dependencies[appConfig]{
+			Load:     loader(path),
+			OnUpdate: seen.on,
+			OnError: func(err error) {
+				select {
+				case failures <- err:
+				default:
+				}
+			},
+		},
+	})
+
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-failures:
+		if !errors.Is(err, os.ErrNotExist) || w.Value().Name != "good" {
+			t.Fatalf("dangling link: %v, value %q", err, w.Value().Name)
+		}
+	case update := <-seen.ch:
+		t.Fatalf("published a dangling link: %+v", update)
+	case <-time.After(watchTimeout):
+		t.Fatal("no failure reported")
+	}
+	replaceFile(t, target, `{"name": "repaired"}`)
+	if got := seen.next(t).Name; got != "repaired" {
+		t.Fatalf("repaired link: %q", got)
+	}
+}
