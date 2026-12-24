@@ -399,6 +399,8 @@ When editing one key, malformed JSON and multi-document YAML are refused. Each s
 must have at most one case-insensitive match. If several keys match, the writer returns `ErrFoldCollision`
 before writing a backup or changing the file. The 16 MiB limit applies to both the input and the rendered result.
 Replacing a YAML value keeps its anchor and comments. An edit that would leave an unresolved alias fails before writing.
+Both writers keep the type of an empty value: an empty or nil list writes `[]`, an empty or nil map writes `{}`, and
+`nil` or a nil pointer writes `null`, which leaves the decoded field unchanged.
 
 `PrepareEdits(ctx, config.PrepareOptions{Path: file, Edits: edits})` lets callers preview whether
 a batch can be rendered. Before writing the backup, `Commit`

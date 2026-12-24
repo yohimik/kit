@@ -95,6 +95,79 @@ func TestEndToEndEditBatchRoundTrip(t *testing.T) {
 	}
 }
 
+func TestEndToEndEditNilValues(t *testing.T) {
+	edits := []Edit{
+		{KeyPath: []string{"name"}, Value: nil},
+		{KeyPath: []string{"loglevel"}, Value: (*string)(nil)},
+		{KeyPath: []string{"tags"}, Value: []string(nil)},
+		{KeyPath: []string{"env"}, Value: map[string]string(nil)},
+		{KeyPath: []string{"custom"}, Value: map[string]any(nil)},
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"app.json", `{"name": "old", "loglevel": "debug", "tags": ["old"], "env": {"a": "b"}, "custom": {"a": 1}}` + "\n"},
+		{"app.yaml", "name: old\nloglevel: debug\ntags: [old]\nenv: {a: b}\ncustom: {a: 1}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeFile(t, fileFixture{dir: t.TempDir(), name: tc.name, body: tc.body})
+			if err := applyEdits(t, path, edits...); err != nil {
+				t.Fatal(err)
+			}
+			tree, err := readTree(t, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"name", "loglevel"} {
+				if value, isPresent := tree.Root[key]; !isPresent || value != nil {
+					t.Fatalf("%s = %#v, want null in\n%s", key, value, readBack(t, path))
+				}
+			}
+			for _, key := range []string{"env", "custom"} {
+				if object, isObject := tree.Root[key].(map[string]any); !isObject || len(object) != 0 {
+					t.Fatalf("%s = %#v, want an empty object in\n%s", key, tree.Root[key], readBack(t, path))
+				}
+			}
+			cfg := appConfig{Name: "kept", LogLevel: "kept", Env: map[string]string{"kept": "value"}}
+			if err := DecodeObject(tree.Settings(NewLoader(Options{}), nil), "", appFields(&cfg)); err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Name != "kept" || cfg.LogLevel != "kept" || cfg.Tags == nil || len(cfg.Tags) != 0 || cfg.Env["kept"] != "value" {
+				t.Fatalf("reload: %+v from\n%s", cfg, readBack(t, path))
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"null.json", nil, "null"},
+		{"null.yaml", nil, "null"},
+		{"pointer.json", (*string)(nil), "null"},
+		{"list.json", []string(nil), "[]"},
+		{"list.yaml", []string(nil), "[]"},
+		{"map.json", map[string]any(nil), "{}"},
+		{"map.yaml", map[string]any(nil), "{}"},
+		{"strings.json", map[string]string(nil), "{}"},
+	} {
+		t.Run("document "+tc.name, func(t *testing.T) {
+			path := writeFile(t, fileFixture{dir: t.TempDir(), name: tc.name, body: "{\"name\": \"old\"}\n"})
+			if err := applyEdits(t, path, Edit{Value: tc.value}); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(readBack(t, path)); got != tc.want {
+				t.Fatalf("document = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: "{\"name\": \"old\"}\n"})
+	if err := applyEdits(t, path, Edit{Value: map[string]any(nil)}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, _, err := loadApp(t, path, nil); err != nil || cfg.Name != "" {
+		t.Fatalf("empty document reload: %+v, %v", cfg, err)
+	}
+}
+
 func TestEndToEndReplaceReferencedDocument(t *testing.T) {
 	for _, name := range []string{"tags.yaml", "tags.json"} {
 		dir := t.TempDir()

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -32,6 +33,7 @@ const (
 	unknownFormatErrorMessage = "unknown config format"
 	jsonNullToken             = "null"
 	emptyJSONArray            = "[]"
+	emptyJSONObject           = "{}"
 	yamlIndentSpaces          = 2
 	unsupportedYAMLTypePrefix = "cannot marshal type: "
 	firstByteOffset           = 0
@@ -526,11 +528,23 @@ func renderJSON(value any, prefix, indent string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A cleared list must remain a list when loaded again.
-	if bytes.Equal(bytes.TrimSpace(rendered), []byte(jsonNullToken)) {
-		return []byte(emptyJSONArray), nil
+	if !bytes.Equal(bytes.TrimSpace(rendered), []byte(jsonNullToken)) {
+		return rendered, nil
 	}
-	return rendered, nil
+	return renderNilJSON(value), nil
+}
+
+// A cleared list or map must keep its type when loaded again, as in YAML.
+func renderNilJSON(value any) []byte {
+	reflected := reflect.ValueOf(value)
+	switch {
+	case reflected.Kind() == reflect.Slice && reflected.IsNil():
+		return []byte(emptyJSONArray)
+	case reflected.Kind() == reflect.Map && reflected.IsNil():
+		return []byte(emptyJSONObject)
+	default:
+		return []byte(jsonNullToken)
+	}
 }
 
 func renderYAML(value any) ([]byte, error) {
