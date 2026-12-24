@@ -49,8 +49,9 @@ func (l *Loader) ReadTree(ctx context.Context, path string) (*Tree, error) {
 	l = l.loader()
 	log := l.logger(ctx)
 	var start time.Time
-	if log.Enabled(LevelDebug) {
-		start = time.Now()
+	isDebugEnabled := log.Enabled(LevelDebug)
+	if isDebugEnabled {
+		start = l.opts.Clock.Now()
 	}
 	r := &refResolver{loader: l, log: log}
 	doc, err := r.readDocument(ctx, path)
@@ -61,9 +62,9 @@ func (l *Loader) ReadTree(ctx context.Context, path string) (*Tree, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !start.IsZero() {
+	if isDebugEnabled {
 		log.Log(LevelDebug, EventTreeLoaded, Str(pathFieldKey, path), Num(filesFieldKey, len(r.files)),
-			Str(durationFieldKey, time.Since(start).String()))
+			Str(durationFieldKey, l.opts.Clock.Now().Sub(start).String()))
 	}
 	return &Tree{Root: root, Files: r.files}, nil
 }

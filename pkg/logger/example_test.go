@@ -6,13 +6,14 @@ import (
 	"os"
 	"time"
 
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 )
 
 func ExampleNew() {
 	log, err := logger.New(logger.Options{
 		Output: os.Stdout,
-		Now:    func() time.Time { return time.Unix(0, 0).UTC() },
+		Clock:  clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0).UTC()}),
 	})
 	if err != nil {
 		panic(err)

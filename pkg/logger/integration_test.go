@@ -12,9 +12,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 )
 
@@ -44,7 +46,7 @@ func readEvents(t *testing.T, output *bytes.Buffer) []map[string]any {
 func TestEndToEndJSON(t *testing.T) {
 	var output bytes.Buffer
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	log := newLogger(t, logger.Config{Output: &output, Now: func() time.Time { return stamp }})
+	log := newLogger(t, logger.Config{Output: &output, Clock: clock.NewMock(clock.MockOptions{Start: stamp})})
 	log.Debug("ignored")
 	log.Info("done", logger.Str("item", "a\nb"), logger.Int("attempt", 0), logger.Bool("retry", false),
 		logger.Int64("change", -12), logger.Uint64("size", 42), logger.Float64("ratio", 0.5),
@@ -65,15 +67,21 @@ func TestEndToEndJSON(t *testing.T) {
 	}
 }
 
+type countingClock struct {
+	reads atomic.Int64
+}
+
+func (c *countingClock) Now() time.Time {
+	c.reads.Add(1)
+	return time.Time{}
+}
+
 func TestEndToEndThresholds(t *testing.T) {
 	for minimum := logger.LevelTrace; minimum <= logger.LevelDisabled; minimum++ {
 		t.Run(minimum.String(), func(t *testing.T) {
 			var out bytes.Buffer
-			reads := 0
-			log := newLogger(t, logger.Config{Format: logger.FormatJSON, Output: &out, Level: minimum, Now: func() time.Time {
-				reads++
-				return time.Time{}
-			}})
+			source := new(countingClock)
+			log := newLogger(t, logger.Config{Format: logger.FormatJSON, Output: &out, Level: minimum, Clock: source})
 			log.Trace("trace")
 			log.Debug("debug")
 			log.Info("info")
@@ -83,6 +91,7 @@ func TestEndToEndThresholds(t *testing.T) {
 			log.Log(logger.LevelDisabled, "disabled")
 			log.Log(logger.Level(-99), "invalid")
 			events := readEvents(t, &out)
+			reads := int(source.reads.Load())
 			if want := int(logger.LevelDisabled - minimum); len(events) != want || reads != want {
 				t.Fatalf("events = %v, clock reads = %d, want %d", events, reads, want)
 			}

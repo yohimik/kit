@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // Format selects a built-in representation.
@@ -54,8 +56,9 @@ type Options struct {
 	Output    io.Writer
 	Formatter Formatterx
 	Transform Transformx
-	Now       func() time.Time
 	OnError   func(error)
+	// Clock supplies event timestamps and defaults to clock.System.
+	Clock clock.Clockx
 	// IsStackOmitted suppresses automatic stack traces for error and fatal events.
 	IsStackOmitted bool
 	// BatchSize is the maximum events per write. Zero and one write immediately.
@@ -81,8 +84,8 @@ func New(cfg Options) (*Logger, error) {
 	if cfg.Output == nil {
 		cfg.Output = os.Stderr
 	}
-	if cfg.Now == nil {
-		cfg.Now = time.Now
+	if cfg.Clock == nil {
+		cfg.Clock = clock.NewSystem(clock.SystemOptions{})
 	}
 	if cfg.OnError == nil {
 		cfg.OnError = reportFailure
@@ -112,7 +115,7 @@ type recorder struct {
 func (r *recorder) IsEnabled(level Level) bool { return level >= r.cfg.Level }
 
 func (r *recorder) Log(level Level, message string, fields ...Field) {
-	record := Record{Time: r.cfg.Now(), Level: level, Message: message, Fields: fields}
+	record := Record{Time: r.cfg.Clock.Now(), Level: level, Message: message, Fields: fields}
 	if r.cfg.Transform != nil {
 		record.Fields = slices.Clone(fields)
 		record = r.cfg.Transform.Transform(record)

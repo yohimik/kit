@@ -5,6 +5,19 @@ autoVersion:
   syncLock: [go-mod-tidy]
 
 packages:
+  config:
+    # The clock tag is created with the consumers in the coordinated release.
+    scripts:
+      go-mod-tidy: &tidyWithClock |-
+        set -eu
+        temp=$(mktemp -d)
+        trap 'rm -rf "$temp"' EXIT
+        cp go.mod go.sum "$temp/"
+        go mod edit -modfile="$temp/go.mod" -replace="github.com/yohimik/kit/pkg/clock=$PWD/../clock"
+        go mod tidy -modfile="$temp/go.mod" -diff
+  logger:
+    scripts:
+      go-mod-tidy: *tidyWithClock
   graceful:
     # The pubsub tag does not exist until the coordinated release is pushed.
     scripts:

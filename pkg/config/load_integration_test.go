@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func TestEndToEndDiscoverWorkspace(t *testing.T) {
@@ -278,5 +281,29 @@ func TestEndToEndBootstrapFromEmptyFile(t *testing.T) {
 	cancel()
 	if owner, keys, err := l.ResolveEdit(canceled, path, []string{"name"}); !errors.Is(err, context.Canceled) || owner != "" || keys != nil {
 		t.Fatalf("canceled edit: %q, %q, %v", owner, keys, err)
+	}
+}
+
+func TestEndToEndLoadDuration(t *testing.T) {
+	source := clock.NewMock(clock.MockOptions{})
+	rec := newRecorder(LevelDebug)
+	loader := NewLoader(Options{
+		Clock: source, Logger: rec,
+		ReadFile: func(string) ([]byte, error) {
+			source.Advance(125 * time.Millisecond)
+			return []byte("{}"), nil
+		},
+	})
+	if _, err := loader.ReadTree(t.Context(), "worker.json"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, isRecorded := rec.first(EventTreeLoaded)
+	if !isRecorded || loaded.fields["duration"].Text() != "125ms" {
+		t.Fatalf("load starting at the zero time: %+v", loaded)
+	}
+	for _, opts := range []Options{Default(), NewLoader(Options{}).Options()} {
+		if _, isSystem := opts.Clock.(clock.System); !isSystem {
+			t.Fatalf("unexpected default clock %T", opts.Clock)
+		}
 	}
 }

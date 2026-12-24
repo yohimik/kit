@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const (
@@ -67,9 +69,9 @@ func joinCgroupPath(parent, name string) string {
 
 func runCgroupShell(ctx context.Context, cmd *exec.Cmd, path string) (isMatch bool, err error) {
 	defer func() {
-		// Finalize even after the caller's deadline. A cleanup error must
-		// never become a match or select the next condition.
-		if removeErr := removeShellCgroup(path, time.Now().Add(cgroupRemovalTimeout)); removeErr != nil {
+		// Cleanup must finish even when the caller's clock is frozen or
+		// its context has expired. Use the monotonic system clock.
+		if removeErr := removeShellCgroup(path, (clock.System{}).Now().Add(cgroupRemovalTimeout)); removeErr != nil {
 			isMatch = referenceAbsent
 			err = errors.Join(err, removeErr)
 		}
@@ -106,7 +108,7 @@ func removeShellCgroup(path string, deadline time.Time) error {
 	err := unix.Rmdir(path)
 	// Give pending SIGKILLs one short grace period before scanning a busy
 	// cgroup. The common case needs no directory listing.
-	if err == unix.EBUSY && time.Now().Before(deadline) {
+	if err == unix.EBUSY && (clock.System{}).Now().Before(deadline) {
 		time.Sleep(cgroupExitDelay)
 		err = unix.Rmdir(path)
 	}
@@ -116,7 +118,7 @@ func removeShellCgroup(path string, deadline time.Time) error {
 		}
 		// SIGKILL is asynchronous. All retries share one cleanup deadline.
 		err = unix.Rmdir(path)
-		for err == unix.EBUSY && time.Now().Before(deadline) {
+		for err == unix.EBUSY && (clock.System{}).Now().Before(deadline) {
 			time.Sleep(cgroupRemovalInterval)
 			err = unix.Rmdir(path)
 		}
@@ -140,7 +142,7 @@ func removeNestedCgroups(path string, deadline time.Time) error {
 		if !entry.IsDir() {
 			continue
 		}
-		if !time.Now().Before(deadline) {
+		if !(clock.System{}).Now().Before(deadline) {
 			failures = append(failures, &os.PathError{Op: cgroupRemoveOperation, Path: path, Err: unix.EBUSY})
 			break
 		}

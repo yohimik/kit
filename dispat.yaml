@@ -7,7 +7,9 @@ spaces:
     path: pkg
 
 dependencies:
+  config: clock
   graceful: pubsub
+  logger: clock
   service: [clock, config, flags, graceful, logger, pubsub]
 
 concurrency: [0, 1]

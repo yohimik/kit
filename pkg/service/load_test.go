@@ -488,3 +488,22 @@ func TestEndToEndGeneratedLogSettings(t *testing.T) {
 		}
 	})
 }
+
+func TestEndToEndServiceClock(t *testing.T) {
+	source := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0).UTC()})
+	var out bytes.Buffer
+	s := service.New(service.Options{Dependencies: service.Dependencies{Clock: source, LogOutput: &out}})
+	defer s.Stop()
+	if s.Config().Options().Clock != source {
+		t.Fatal("default loader lost the service clock")
+	}
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	source.Advance(time.Hour)
+	s.Logger().Info("started")
+	var event struct{ Time time.Time }
+	if err := json.Unmarshal(out.Bytes(), &event); err != nil || !event.Time.Equal(source.Now()) {
+		t.Fatalf("timestamp %v, error %v", event.Time, err)
+	}
+}

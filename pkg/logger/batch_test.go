@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 )
 
@@ -207,4 +208,27 @@ func TestEndToEndBatchOptions(t *testing.T) {
 	if _, err := logger.ParseLevel("private"); err == nil || strings.Contains(err.Error(), "private") {
 		t.Fatalf("invalid level: %v", err)
 	}
+}
+
+func TestEndToEndBatchEventClock(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out outputWrites
+		start := time.Unix(100, 0).UTC()
+		source := clock.NewMock(clock.MockOptions{Start: start})
+		log := newLogger(t, logger.Options{Output: &out, Clock: source, BatchSize: 4, FlushInterval: time.Second})
+		child := log.With(logger.Str("job", "queue"))
+		log.Info("first")
+		source.Advance(time.Hour)
+		child.Info("second")
+		if out.calls.Load() != 0 {
+			t.Fatal("advancing the event clock flushed the batch")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		events := readEvents(t, &out.Buffer)
+		if len(events) != 2 || events[0]["time"] != start.Format(time.RFC3339) ||
+			events[1]["time"] != source.Now().Format(time.RFC3339) {
+			t.Fatalf("batched timestamps %v", events)
+		}
+	})
 }

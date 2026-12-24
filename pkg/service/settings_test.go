@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/config"
 	"github.com/yohimik/kit/pkg/flags"
 	"github.com/yohimik/kit/pkg/logger"
@@ -41,7 +42,7 @@ func TestEndToEndLoggingDependencies(t *testing.T) {
 		Dependencies: service.Dependencies{
 			Config:    loader,
 			LogOutput: &out, LogFormatter: hooks, LogTransform: hooks,
-			LogNow: func() time.Time { return time.Unix(0, 0) },
+			Clock: clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0)}),
 		},
 	})
 	defer s.Stop()

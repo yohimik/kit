@@ -406,10 +406,13 @@ func (a adapter) Log(l config.Level, event string, fields ...config.Field) { /* 
 l := config.NewLoader(config.Options{Logger: adapter{log}})
 ```
 
-Two methods and no dependency, because a library that picks a logging package picks it for every program that imports
-it. `WithLogger(ctx, …)` puts one on the context for the programs that have several. Every emit is guarded by
-`Enabled`, and the `Field` constructors keep scalars in typed slots, so an event nobody asked for costs an interface
-call and a comparison.
+Use `WithLogger(ctx, log)` for a per-call logger. An explicit `Options.Logger` takes precedence.
+The loader checks `Enabled` before building fields or measuring load duration.
+
+`Options.Clock` accepts a [Kit clock](../clock) and defaults to `clock.System`. The duration in
+`config.tree.loaded` measures the time between two readings, including reference resolution.
+Use a mock clock for deterministic durations. Shell timeouts, Linux cleanup deadlines and watch
+debounce continue to run even when that clock is frozen.
 
 ## API naming
 

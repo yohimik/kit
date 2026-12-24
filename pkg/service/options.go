@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"io"
-	"time"
 
 	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/config"
@@ -34,7 +33,6 @@ type Dependencies struct {
 	LogOutput    io.Writer
 	LogFormatter logger.Formatterx
 	LogTransform logger.Transformx
-	LogNow       func() time.Time
 	OnLogError   func(error)
 }
 
@@ -43,7 +41,7 @@ func (d *Dependencies) fillDefaults(ctx context.Context) {
 		d.Clock = clock.NewSystem(clock.SystemOptions{})
 	}
 	if d.Config == nil {
-		d.Config = config.NewLoader(config.Options{})
+		d.Config = config.NewLoader(config.Options{Clock: d.Clock})
 	}
 	if d.Flags == nil {
 		d.Flags = flags.NewSet(flags.Options{})
@@ -56,9 +54,6 @@ func (d *Dependencies) fillDefaults(ctx context.Context) {
 			d.Logger = inherited
 		}
 	}
-	if d.LogNow == nil {
-		d.LogNow = d.Clock.Now
-	}
 }
 
 func (d *Dependencies) newLogger(settings LogSettings) (*logger.Logger, error) {
@@ -66,6 +61,6 @@ func (d *Dependencies) newLogger(settings LogSettings) (*logger.Logger, error) {
 		Level: settings.Level, Format: settings.Format, IsStackOmitted: settings.IsStackOmitted,
 		BatchSize: settings.BatchSize, FlushInterval: settings.FlushInterval,
 		Output: d.LogOutput, Formatter: d.LogFormatter, Transform: d.LogTransform,
-		Now: d.LogNow, OnError: d.OnLogError,
+		Clock: d.Clock, OnError: d.OnLogError,
 	})
 }

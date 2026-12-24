@@ -39,7 +39,13 @@ func TestEndToEndGenerate(t *testing.T) {
 		t.Fatal(err)
 	}
 	work := filepath.Join(dir, "go.work")
-	writeFile(t, work, fmt.Sprintf("go 1.25.0\nuse (\n.\n%q\n)\n", filepath.ToSlash(root)))
+	workspace := fmt.Sprintf("go 1.25.0\nuse (\n.\n%q\n)\n", filepath.ToSlash(root))
+	// Use the sibling module while testing a coordinated release before tagging.
+	clockDir := filepath.Join(filepath.Dir(root), "clock")
+	if _, err := os.Stat(filepath.Join(clockDir, "go.mod")); err == nil {
+		workspace += fmt.Sprintf("replace github.com/yohimik/kit/pkg/clock => %q\n", filepath.ToSlash(clockDir))
+	}
+	writeFile(t, work, workspace)
 	writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/consumer\ngo 1.25.0\n")
 	for _, name := range []string{"model.go", "server.go", "model_test.go"} {
 		writeFile(t, filepath.Join(dir, name), string(readFile(t, filepath.Join("testdata", name))))

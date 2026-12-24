@@ -8,6 +8,8 @@ import (
 
 	toml "github.com/pelletier/go-toml/v2"
 	yaml "gopkg.in/yaml.v3"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const (
@@ -111,6 +113,9 @@ type Options struct {
 	// parser.
 	Formats map[string]Unmarshal
 
+	// Clock measures load durations for debug logs and defaults to clock.System.
+	Clock clock.Clockx
+
 	// Logger takes precedence over the context logger. Both default to silent logging.
 	Logger Loggerx
 }
@@ -123,6 +128,7 @@ func Default() Options {
 		KeyDelim:    DefaultKeyDelim,
 		ReadFile:    os.ReadFile,
 		Formats:     DefaultFormats(),
+		Clock:       clock.NewSystem(clock.SystemOptions{}),
 	}
 }
 
@@ -135,6 +141,9 @@ func (o Options) withDefaults() Options {
 	}
 	if o.KeyDelim == emptyDelimiter {
 		o.KeyDelim = DefaultKeyDelim
+	}
+	if o.Clock == nil {
+		o.Clock = clock.NewSystem(clock.SystemOptions{})
 	}
 	if o.ReadFile == nil {
 		o.ReadFile = os.ReadFile

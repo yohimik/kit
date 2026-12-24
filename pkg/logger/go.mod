@@ -2,7 +2,10 @@ module github.com/yohimik/kit/pkg/logger
 
 go 1.25.0
 
-require github.com/rs/zerolog v1.35.1
+require (
+	github.com/rs/zerolog v1.35.1
+	github.com/yohimik/kit/pkg/clock v1.0.0-rc.0
+)
 
 require (
 	github.com/mattn/go-colorable v0.1.14 // indirect

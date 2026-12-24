@@ -97,7 +97,7 @@ A `worker.json` file can contain both logger settings and application settings.
   Both return nil before a successful load. Concurrent calls share a successful load. A failed load can be retried.
 - Without an injected logger, `Load` applies the `logger` section to `OverrideSettings.Logger`. Use a lower-case level,
   a `json` or `text` format, a nonnegative event count and a duration such as `250ms`.
-  Unset fields keep the program defaults. The service clock supplies timestamps unless `Dependencies.LogNow` is set.
+  Unset fields keep the program defaults. The service clock supplies timestamps.
 - Set `logger.level` to `fatal` to record only fatal events. Set `logger.omitStack` to `true` to skip automatic
   [error traces](../logger#log-failures). An explicit `false` restores traces even when
   `OverrideSettings.Logger.IsStackOmitted` is true. Use `worker.Logger().Log(logger.LevelFatal, "stopping", logger.Err(err))`
@@ -138,9 +138,13 @@ when absent. `logger.GetLogger(ctx)` retrieves the child logger. The child adds 
 
 When migrating from flat options, move `Name` to `OverrideSettings.Name` and the level, format, stack and batch settings
 from `LogConfig` to `OverrideSettings.Logger`. Move the writer and hooks to `Dependencies.LogOutput`, `LogFormatter`,
-`LogTransform`, `LogNow` and `OnLogError`. Move the file path, environment binding and parsed flags into
+`LogTransform` and `OnLogError`. Replace the `LogNow` callback with `Dependencies.Clock`.
+Move the file path, environment binding and parsed flags into
 `config.Options` and pass the loader through `Dependencies.Config`. `Dependencies.Flags` exposes the parser
 to workers. The service never parses process arguments itself.
+
+The logger and loader created by the service share `Dependencies.Clock`. Injected loggers and loaders keep
+their own clocks. To use one time source throughout, pass the same `clock.Clockx` to each constructor.
 
 Pass the service context to the loader to include the service name on configuration events. A loader's explicit logger
 still takes precedence. Before a service logger is installed, an existing config context logger stays in effect.

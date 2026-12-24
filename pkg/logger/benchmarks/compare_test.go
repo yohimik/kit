@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 )
 
@@ -20,7 +21,7 @@ const (
 var stamp = time.Unix(100, 0).UTC()
 
 func kitEvent(t testing.TB, out io.Writer) func() {
-	log, err := logger.New(logger.Config{Output: out, Now: func() time.Time { return stamp }})
+	log, err := logger.New(logger.Config{Output: out, Clock: clock.NewMock(clock.MockOptions{Start: stamp})})
 	if err != nil {
 		t.Fatal(err)
 	}

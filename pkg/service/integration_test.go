@@ -71,7 +71,7 @@ func TestEndToEndDefaults(t *testing.T) {
 func TestEndToEndSettingsAndLogs(t *testing.T) {
 	var out bytes.Buffer
 	source := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0).UTC()})
-	log, err := logger.New(logger.Config{Output: &out, Level: logger.LevelTrace, Now: source.Now})
+	log, err := logger.New(logger.Config{Output: &out, Level: logger.LevelTrace, Clock: source})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -111,7 +111,9 @@ logger.GetLogger(ctx).Warn("retrying", logger.Int("attempt", 2))
 
 `FormatJSON` uses zerolog. `FormatText` uses Go's text handler to quote keys and values and keep each event on one line.
 Both reserve `time`, `level` and `message`. Text also reserves `msg`. For repeated keys the last value wins.
-Pass `Now: source.Now` to use a [Kit clock](../clock) for event timestamps.
+Pass `Clock: source` with a [Kit clock](../clock) for event timestamps. The default is `clock.System`.
+Each enabled event reads the clock once, before formatting and batching. Children share the same clock.
+Batch deadlines use Go timers, so a frozen mock or cached timestamp cannot delay a flush.
 
 Use `Str`, `Int`, `Int64`, `Uint64`, `Float64`, `Bool`, `Time`, `Duration` and `Err` for common fields.
 `Err` uses the key `error`. JSON durations default to milliseconds. Use `Any` for other values.
