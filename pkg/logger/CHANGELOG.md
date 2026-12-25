@@ -1,5 +1,21 @@
 # Changelog
 
+## pkg/logger/v1.0.0-rc.2 (2026-12-25)
+
+### Features
+
+- format time fields with TimeFormat and keep reserved keys ([5592797](https://github.com/yohimik/kit/commit/55927974dc768d275b4dd33ada4633e05b348f0f))
+  Time fields follow Settings.TimeFormat in every format. A field keyed
+  time, level or message is written under fields. and its key and is no
+  longer dropped. IsEmptyMessageOmitted leaves an empty message out of
+  JSON. Stringer and Errs write text and error lists, also through Any.
+  The default failure report now includes the error.
+
+### Dependencies
+
+- [clock](https://github.com/yohimik/kit/releases/tag/pkg/clock/v1.0.0-rc.1): 1.0.0-rc.0 -> 1.0.0-rc.1
+
+
 ## pkg/logger/v1.0.0-rc.1 (2026-12-24)
 
 ### Features

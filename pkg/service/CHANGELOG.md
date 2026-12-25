@@ -1,5 +1,21 @@
 # Changelog
 
+## pkg/service/v1.0.0-rc.2 (2026-12-25)
+
+### Features
+
+- pass typed fields through the config logger and read omitEmptyMessage ([ca01755](https://github.com/yohimik/kit/commit/ca017554fd26e49281b76d14b15e102382909653))
+  NewConfigLogger maps each configuration field to its typed logger field
+  and accepts IsStackOmitted. The logger section reads omitEmptyMessage.
+
+### Dependencies
+
+- [clock](https://github.com/yohimik/kit/releases/tag/pkg/clock/v1.0.0-rc.1): 1.0.0-rc.0 -> 1.0.0-rc.1
+- [config](https://github.com/yohimik/kit/releases/tag/pkg/config/v1.0.0-rc.1): 1.0.0-rc.0 -> 1.0.0-rc.1
+- [graceful](https://github.com/yohimik/kit/releases/tag/pkg/graceful/v1.0.0-rc.1): 1.0.0-rc.0 -> 1.0.0-rc.1
+- [logger](https://github.com/yohimik/kit/releases/tag/pkg/logger/v1.0.0-rc.2): 1.0.0-rc.1 -> 1.0.0-rc.2
+
+
 ## pkg/service/v1.0.0-rc.1 (2026-12-24)
 
 ### Features

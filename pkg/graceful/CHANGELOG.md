@@ -1,5 +1,15 @@
 # Changelog
 
+## pkg/graceful/v1.0.0-rc.1 (2026-12-25)
+
+### Features
+
+- name the signal in the shutdown cause and match context.Canceled ([518ad13](https://github.com/yohimik/kit/commit/518ad13d9c32760e51a13f81588971f6c7b5bcfc))
+  The cause of a shutdown context is now a ShutdownError. It matches its
+  stage and context.Canceled and carries the signal that started the stage.
+  SoftSignal and HardSignal return the same signal from the subscription.
+
+
 ## pkg/graceful/v1.0.0-rc.0 (2026-12-24)
 
 ### Breaking Changes

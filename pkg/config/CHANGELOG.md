@@ -1,5 +1,21 @@
 # Changelog
 
+## pkg/config/v1.0.0-rc.1 (2026-12-25)
+
+### Features
+
+- report a refused $ref value and its file as typed errors ([e6cc9a9](https://github.com/yohimik/kit/commit/e6cc9a915a3f015735fbe0316ebc3ca72af11878))
+  RefTargetError carries the reason, the entry index and an optional cause,
+  and RefError names the followed reference, so an application can word a
+  refusal itself. Without a condition evaluator an object under $ref is
+  refused in list order as a bad target that also matches ErrConditionsOff.
+  The printed texts are unchanged.
+
+### Dependencies
+
+- [clock](https://github.com/yohimik/kit/releases/tag/pkg/clock/v1.0.0-rc.1): 1.0.0-rc.0 -> 1.0.0-rc.1
+
+
 ## pkg/config/v1.0.0-rc.0 (2026-12-24)
 
 ### Breaking Changes

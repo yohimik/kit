@@ -1,5 +1,14 @@
 # Changelog
 
+## pkg/clock/v1.0.0-rc.1 (2026-12-25)
+
+### Features
+
+- add After and deadlines with a cause to the scheduler ([eef5481](https://github.com/yohimik/kit/commit/eef548161c2a44dabb42587800a80f7d0e5a0567))
+  Schedulerx gains After, WithDeadlineCause and WithTimeoutCause on the
+  system, cached and mock clocks.
+
+
 ## pkg/clock/v1.0.0-rc.0 (2026-12-24)
 
 ### Breaking Changes
