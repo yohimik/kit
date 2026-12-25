@@ -17,7 +17,9 @@ const (
 )
 
 type stage struct {
-	event    chan struct{}
+	event chan struct{}
+	// signal is written before event closes and read under the subscription's lock.
+	signal   os.Signal
 	handlers pubsub.Staticx
 }
 
@@ -27,6 +29,8 @@ type Subscriptionx interface {
 	Terminate() <-chan struct{}
 	WatchSoftShutdown() <-chan struct{}
 	WatchHardShutdown() <-chan struct{}
+	SoftSignal() os.Signal
+	HardSignal() os.Signal
 	RegisterSoftHandler(func())
 	RegisterHardHandler(func())
 	Done() <-chan struct{}
@@ -132,7 +136,7 @@ func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) pub
 		return nil
 	}
 	s.notify(first)
-	if soft := s.dispatch(&s.soft); soft != nil {
+	if soft := s.dispatch(&s.soft, first); soft != nil {
 		s.callbacks.Go(func() { soft.Trigger(ctx) })
 	}
 	for {
@@ -142,7 +146,7 @@ func (s *Subscription) listen(ctx context.Context, signals <-chan os.Signal) pub
 		}
 		s.notify(repeat)
 		if !s.opts.OverrideSettings.IsRepeatIgnored {
-			return s.dispatch(&s.hard)
+			return s.dispatch(&s.hard, repeat)
 		}
 	}
 }
@@ -197,6 +201,18 @@ func (s *Subscription) WatchSoftShutdown() <-chan struct{} { return s.soft.event
 // WatchHardShutdown returns the channel closed on the second shutdown request.
 func (s *Subscription) WatchHardShutdown() <-chan struct{} { return s.hard.event }
 
+// SoftSignal returns the signal that requested the soft shutdown, or nil before it.
+func (s *Subscription) SoftSignal() os.Signal { return s.stageSignal(&s.soft) }
+
+// HardSignal returns the signal that requested the hard shutdown, or nil before it.
+func (s *Subscription) HardSignal() os.Signal { return s.stageSignal(&s.hard) }
+
+func (s *Subscription) stageSignal(current *stage) os.Signal {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return current.signal
+}
+
 // RegisterSoftHandler subscribes handler to the first shutdown request.
 func (s *Subscription) RegisterSoftHandler(handler func()) {
 	s.registerHandler(&s.soft, handler)
@@ -235,9 +251,10 @@ func (s *Subscription) registerHandler(current *stage, handler func()) {
 	s.mu.Unlock()
 }
 
-func (s *Subscription) dispatch(current *stage) pubsub.Eventx {
+func (s *Subscription) dispatch(current *stage, sig os.Signal) pubsub.Eventx {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	current.signal = sig
 	close(current.event)
 	handlers := current.handlers
 	current.handlers = nil

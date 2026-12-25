@@ -55,10 +55,14 @@ return run(ctx)
 
 - `WithSoftShutdown` cancels the context on the first request and `WithHardShutdown` on the second.
   A context made after its stage fired is already canceled.
-- `ctx.Err()` returns `context.Canceled`. `context.Cause(ctx)` returns `graceful.ErrSoftShutdown` or
-  `graceful.ErrHardShutdown`, so the caller can tell a shutdown from another cancellation.
+- `ctx.Err()` returns `context.Canceled`. `context.Cause(ctx)` returns a `*graceful.ShutdownError` that
+  matches `graceful.ErrSoftShutdown` or `graceful.ErrHardShutdown` and also `context.Canceled`, so the
+  caller can tell a shutdown from another cancellation and existing cancellation checks keep working.
+- `ShutdownError.Signal` holds the signal that started the stage. `SoftSignal` and `HardSignal` on the
+  subscription return the same value, and nil before the stage.
 - Call the returned function when the work ends. It releases the watcher, as with `context.WithCancel`.
-- Both functions accept `graceful.Watchx`, the three channel methods of a subscription.
+- Both functions accept `graceful.Watchx`, the three channel methods of a subscription. A value that
+  also implements `graceful.SignalWatchx` supplies the signal.
 - A listener that stops before the stage leaves the context open.
 
 ## Ignore repeated requests
