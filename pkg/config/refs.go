@@ -24,13 +24,9 @@ const (
 	scalarOverrideErrorFormat        = "$ref %q: the file is %s, so the keys beside the $ref have nothing to override"
 	mergedOverrideErrorFormat        = "$ref: the files merge to %s, so the keys beside the $ref have nothing to override"
 	referenceDepthStep               = 1
-	refReadErrorFormat               = "$ref %q: %w"
-	emptyRefErrorFormat              = "$ref %q: the file is empty, so the key would have no value"
 	chainEntryFormat                 = "%s (%s)"
 	referenceAbsent                  = false
 	referencePresent                 = true
-	emptyTargetsErrorFormat          = "%w (%s list must hold at least one path)"
-	invalidTargetErrorFormat         = "%w (invalid entry %s[%d])"
 	listTypeLabel                    = "a list"
 	scalarTypeLabel                  = "a single value"
 	documentRootErrorFormat          = "cannot read %s: the top level is not an object"
@@ -323,12 +319,10 @@ func (r *refResolver) follow(ctx context.Context, target, file, label string) (a
 			// it unwinds through leave it as it is.
 			return nil, err
 		}
-		return nil, &KeyError{File: file, Key: formatObjectPath(label),
-			Err: fmt.Errorf(refReadErrorFormat, target, err)}
+		return nil, &KeyError{File: file, Key: formatObjectPath(label), Err: &RefError{Target: target, Err: err}}
 	}
 	if doc == nil {
-		return nil, &KeyError{File: file, Key: formatObjectPath(label),
-			Err: fmt.Errorf(emptyRefErrorFormat, target)}
+		return nil, &KeyError{File: file, Key: formatObjectPath(label), Err: &RefError{Target: target, Err: ErrRefEmptyFile}}
 	}
 	return doc, nil
 }
@@ -365,27 +359,27 @@ func (r *refResolver) readRefTargets(ctx context.Context, node map[string]any, f
 	switch value := raw.(type) {
 	case string:
 		if strings.TrimSpace(value) == emptyPath {
-			return nil, referencePresent, ErrRefTarget
+			return nil, referencePresent, r.refuseTarget(RefTargetInvalid, noRefEntryIndex, nil)
 		}
 		return []string{value}, referencePresent, nil
 	case map[string]any:
-		if err := validateCondition(value); err != nil {
+		if err := r.checkSelector(value, noRefEntryIndex); err != nil {
 			return nil, referencePresent, err
 		}
 		targets, err := r.appendConditional(ctx, nil, value, file)
 		return targets, referencePresent, err
 	case []any:
 		if len(value) == noEntries {
-			return nil, referencePresent, fmt.Errorf(emptyTargetsErrorFormat, ErrRefTarget, l.opts.OverrideSettings.RefKey)
+			return nil, referencePresent, r.refuseTarget(RefTargetEmptyList, noRefEntryIndex, nil)
 		}
-		// Check the whole list before running a command with side effects.
+		// Check the whole list in order before running a command with side effects.
 		for i, item := range value {
 			if selector, ok := item.(map[string]any); ok {
-				if err := validateCondition(selector); err != nil {
+				if err := r.checkSelector(selector, i); err != nil {
 					return nil, referencePresent, err
 				}
 			} else if !isReferencePath(item) {
-				return nil, referencePresent, fmt.Errorf(invalidTargetErrorFormat, ErrRefTarget, l.opts.OverrideSettings.RefKey, i)
+				return nil, referencePresent, r.refuseTarget(RefTargetEntry, i, nil)
 			}
 		}
 		targets := make([]string, initialLength, len(value))
@@ -402,8 +396,24 @@ func (r *refResolver) readRefTargets(ctx context.Context, node map[string]any, f
 		}
 		return targets, referencePresent, nil
 	default:
-		return nil, referencePresent, ErrRefTarget
+		return nil, referencePresent, r.refuseTarget(RefTargetInvalid, noRefEntryIndex, nil)
 	}
+}
+
+func (r *refResolver) refuseTarget(reason RefTargetReason, index int, cause error) error {
+	return &RefTargetError{RefKey: r.loader.opts.OverrideSettings.RefKey, Reason: reason, Index: index, Err: cause}
+}
+
+// A loader without an evaluator refuses any object as a target, whatever it
+// holds. Its position in a list is the first thing wrong with that list.
+func (r *refResolver) checkSelector(selector map[string]any, index int) error {
+	if r.loader.opts.Dependencies.Condition != nil {
+		return validateCondition(selector)
+	}
+	if index == noRefEntryIndex {
+		return r.refuseTarget(RefTargetInvalid, index, ErrConditionsOff)
+	}
+	return r.refuseTarget(RefTargetEntry, index, ErrConditionsOff)
 }
 
 func resolveReferencePath(target, file string) string {

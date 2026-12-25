@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -450,32 +451,113 @@ func TestEndToEndConditionCleanupErrorOnCancel(t *testing.T) {
 	}
 }
 
-var errOwnRefWording = errors.New("$ref must name another config file, or a list of them")
-
-// An application keeps its own wording by replacing the cause and keeping the file and key.
-func rewordConditionsOff(err error) error {
-	var location *KeyError
-	if !errors.Is(err, ErrConditionsOff) || !errors.As(err, &location) {
+// An application keeps its own wording by rebuilding the chain: the frames
+// carry the file, key and target, and the refusal carries its reason as data.
+func rewordRefTargets(err error) error {
+	switch failure := err.(type) {
+	case *KeyError:
+		return &KeyError{File: failure.File, Key: failure.Key, Err: rewordRefTargets(failure.Err)}
+	case *RefError:
+		return &RefError{Target: failure.Target, Err: rewordRefTargets(failure.Err)}
+	case *RefTargetError:
+		return ownRefWording(failure)
+	default:
 		return err
 	}
-	for inner := location; errors.As(location.Err, &inner); {
-		location = inner
-	}
-	return &KeyError{File: location.File, Key: location.Key, Err: errOwnRefWording}
 }
 
-func TestEndToEndApplicationRewordsConditionsOff(t *testing.T) {
-	dir := t.TempDir()
-	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"server":{"$ref":"server.json"}}`})
-	nested := writeFile(t, fileFixture{dir: dir, name: "server.json", body: `{"$ref":{"if":"true","then":"app.json"}}`})
-	_, err := NewLoader(Options{}).ReadTree(t.Context(), path)
-	reworded := rewordConditionsOff(err)
-	want := nested + ": the document: " + errOwnRefWording.Error()
-	if reworded.Error() != want || !errors.Is(reworded, errOwnRefWording) {
-		t.Fatalf("reworded %q from %v, want %q", reworded, err, want)
+func ownRefWording(failure *RefTargetError) error {
+	switch failure.Reason {
+	case RefTargetEmptyList:
+		return fmt.Errorf("%s names no files: the list must hold at least one path", failure.RefKey)
+	case RefTargetEntry:
+		return fmt.Errorf("%s[%d] must name another config file", failure.RefKey, failure.Index)
+	default:
+		return fmt.Errorf("%s must name another config file, or a list of them", failure.RefKey)
 	}
-	missing := errors.New("unrelated")
-	if rewordConditionsOff(missing) != missing || rewordConditionsOff(ErrConditionsOff) != ErrConditionsOff {
+}
+
+func TestEndToEndApplicationRewordsRefTargets(t *testing.T) {
+	dir := t.TempDir()
+	condition := `{"if":"true","then":"./env.yaml"}`
+	for name, body := range map[string]string{
+		"env.yaml":    "MiXed: v\n",
+		"empty.yaml":  "",
+		"bad.json":    `{"env":{"$ref":[{"then":7},"./env.yaml"]}}`,
+		"nested.json": `{"env":{"$ref":7}}`,
+	} {
+		writeFile(t, fileFixture{dir: dir, name: name, body: body})
+	}
+	at := func(name string) string { return filepath.Join(dir, name) + ": env: " }
+	for _, tc := range []struct{ name, ref, want string }{
+		{"no files at all", `[]`, "$ref names no files: the list must hold at least one path"},
+		{"a file that is not named", `["./env.yaml",7]`, "$ref[1] must name another config file"},
+		{"a name that is blank", `["./env.yaml","  "]`, "$ref[1] must name another config file"},
+		{"neither a file nor a list", `7`, "$ref must name another config file, or a list of them"},
+		{"a file that is missing", `["./env.yaml","./absent.json"]`, `$ref "./absent.json": cannot read `},
+		{"a file that is empty", `["./env.yaml","./empty.yaml"]`,
+			`$ref "./empty.yaml": the file is empty, so the key would have no value`},
+		{"a condition", condition, "$ref must name another config file, or a list of them"},
+		{"a condition in the list", `["./env.yaml",` + condition + `]`, "$ref[1] must name another config file"},
+		{"in a referenced file", `"./bad.json"`,
+			`$ref "./bad.json": ` + at("bad.json") + "$ref[0] must name another config file"},
+		{"an object that is not a condition", `{"then":7}`, "$ref must name another config file, or a list of them"},
+		{"an object before a bad entry", `[` + condition + `,7]`, "$ref[0] must name another config file"},
+		{"a plain refusal in a referenced file", `"./nested.json"`,
+			`$ref "./nested.json": ` + at("nested.json") + "$ref must name another config file, or a list of them"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"env":{"$ref":` + tc.ref + `}}`})
+			_, err := NewLoader(Options{}).ReadTree(t.Context(), path)
+			if reworded := rewordRefTargets(err); !strings.HasPrefix(reworded.Error(), at("app.json")+tc.want) {
+				t.Fatalf("reworded %q from %v, want it to start with %q", reworded, err, at("app.json")+tc.want)
+			}
+		})
+	}
+	if unrelated := errors.New("unrelated"); rewordRefTargets(unrelated) != unrelated {
 		t.Fatal("an unrelated error was reworded")
+	}
+}
+
+func TestRefTargetErrorCarriesTheReason(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, fileFixture{dir: dir, name: "env.yaml", body: "MiXed: v\n"})
+	writeFile(t, fileFixture{dir: dir, name: "empty.yaml", body: ""})
+	for _, tc := range []struct {
+		name, ref string
+		want      RefTargetError
+		text      string
+	}{
+		{"plain", `7`, RefTargetError{RefKey: "$ref", Reason: RefTargetInvalid, Index: -1},
+			"$ref must name another config file, a list of files or a script condition"},
+		{"empty list", `[]`, RefTargetError{RefKey: "$ref", Reason: RefTargetEmptyList, Index: -1},
+			"$ref must name another config file, a list of files or a script condition ($ref list must hold at least one path)"},
+		{"entry", `["./env.yaml",7]`, RefTargetError{RefKey: "$ref", Reason: RefTargetEntry, Index: 1},
+			"$ref must name another config file, a list of files or a script condition (invalid entry $ref[1])"},
+		{"condition", `{"if":"true","then":"./env.yaml"}`,
+			RefTargetError{RefKey: "$ref", Reason: RefTargetInvalid, Index: -1, Err: ErrConditionsOff},
+			"$ref must name another config file, a list of files or a script condition: script conditions are turned off"},
+		{"listed condition", `["./env.yaml",{"oops":1}]`,
+			RefTargetError{RefKey: "$ref", Reason: RefTargetEntry, Index: 1, Err: ErrConditionsOff},
+			"$ref must name another config file, a list of files or a script condition (invalid entry $ref[1]): script conditions are turned off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"env":{"$ref":` + tc.ref + `}}`})
+			_, err := NewLoader(Options{}).ReadTree(t.Context(), path)
+			var refusal *RefTargetError
+			if !errors.As(err, &refusal) || *refusal != tc.want || refusal.Error() != tc.text {
+				t.Fatalf("refusal = %+v from %v, want %+v", refusal, err, tc.want)
+			}
+			if !errors.Is(err, ErrRefTarget) || errors.Is(err, ErrConditionsOff) != (tc.want.Err != nil) {
+				t.Fatalf("err = %v matches the wrong sentinels", err)
+			}
+		})
+	}
+
+	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"env":{"$ref":"./empty.yaml"}}`})
+	_, err := NewLoader(Options{}).ReadTree(t.Context(), path)
+	var frame *RefError
+	if !errors.As(err, &frame) || frame.Target != "./empty.yaml" || !errors.Is(err, ErrRefEmptyFile) {
+		t.Fatalf("err = %v, want a RefError for ./empty.yaml caused by ErrRefEmptyFile", err)
 	}
 }

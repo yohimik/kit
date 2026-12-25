@@ -89,9 +89,6 @@ func validateClause(clause map[string]any) error {
 
 func (r *refResolver) appendConditional(ctx context.Context, targets []string, selector map[string]any, file string) ([]string, error) {
 	evaluator := r.loader.opts.Dependencies.Condition
-	if evaluator == nil {
-		return nil, fmt.Errorf(disabledConditionFormat, ErrRefTarget, ErrConditionsOff)
-	}
 	if len(r.chain) >= r.loader.opts.OverrideSettings.MaxRefDepth {
 		return nil, ErrRefDepth
 	}

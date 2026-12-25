@@ -150,9 +150,14 @@ names a file or a nonempty list of files. Quote single-line scripts so YAML read
 - If nothing matches, the loader uses `else`. Omitting `else` makes an unmatched condition an
   `ErrRefTarget` error. A loader without a condition evaluator returns an error that matches both
   `ErrRefTarget` and `ErrConditionsOff` and ends with `script conditions are turned off`.
-  An application that never offers conditions can show its own wording. Match `ErrConditionsOff`, take the
-  innermost `*config.KeyError` for the file and key and return a `KeyError` with its own cause, as the
-  [condition tests](conditional_test.go) do.
+  Without an evaluator the loader does not look inside the object. It refuses it as a bad target in
+  list order, so an earlier object is reported before a later bad entry.
+- A refused value is a `*config.RefTargetError`. It carries the `RefKey`, a `Reason`
+  (`RefTargetInvalid`, `RefTargetEmptyList` or `RefTargetEntry`), the entry `Index` and an optional
+  cause in `Err`. Each file on the way is a `*config.KeyError` with the file and key, and each followed
+  reference is a `*config.RefError` with the `Target`. An empty referenced file is a `RefError` caused by
+  `ErrRefEmptyFile`. An application with its own wording rebuilds the chain from these values, as
+  the [condition tests](conditional_test.go) do.
 - Each test runs in a separate `sh -c` process in the directory of the file containing the reference.
   Only the exit status selects a branch. The loader discards stdout and stderr.
 - `Shell.Path` defaults to `sh` on PATH. On Windows, install a POSIX shell and supply its path if

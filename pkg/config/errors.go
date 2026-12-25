@@ -28,6 +28,11 @@ const (
 	foldCollisionErrorFormat      = "%s: keys %q and %q collide case-insensitively"
 	noConfigErrorFormat           = "no config file found in %s or any parent directory (tried %s)"
 	typeMismatchErrorFormat       = "%s: wants %s"
+	refErrorFormat                = "$ref %q: %s"
+	emptyRefListErrorFormat       = "%s (%s list must hold at least one path)"
+	refEntryErrorFormat           = "%s (invalid entry %s[%d])"
+	emptyRefFileErrorMessage      = "the file is empty, so the key would have no value"
+	noRefEntryIndex               = -1
 )
 
 // The sentinels every error of this package can be matched against.
@@ -95,6 +100,71 @@ func (e *KeyError) Error() string {
 	return e.File + errorSeparator + e.Key + errorSeparator + e.Err.Error()
 }
 func (e *KeyError) Unwrap() error { return e.Err }
+
+// RefTargetReason says what is wrong with the value of a reference key.
+type RefTargetReason uint8
+
+const (
+	// RefTargetInvalid is a value that is not a path, a list or a usable condition.
+	RefTargetInvalid RefTargetReason = iota
+	// RefTargetEmptyList is a list without entries.
+	RefTargetEmptyList
+	// RefTargetEntry is a list entry that is not a path or a usable condition.
+	RefTargetEntry
+)
+
+// RefTargetError reports a refused reference value as data, so an application
+// can word the refusal itself. It matches ErrRefTarget.
+type RefTargetError struct {
+	// RefKey is the reference key, "$ref" by default.
+	RefKey string
+	Reason RefTargetReason
+	// Index is the position of the first refused entry for RefTargetEntry and -1 otherwise.
+	Index int
+	// Err adds a cause such as ErrConditionsOff. It is nil for a plain refusal.
+	Err error
+}
+
+func (e *RefTargetError) Error() string {
+	text := e.describe()
+	if e.Err == nil {
+		return text
+	}
+	return text + errorSeparator + e.Err.Error()
+}
+
+func (e *RefTargetError) describe() string {
+	switch e.Reason {
+	case RefTargetEmptyList:
+		return fmt.Sprintf(emptyRefListErrorFormat, refTargetErrorMessage, e.RefKey)
+	case RefTargetEntry:
+		return fmt.Sprintf(refEntryErrorFormat, refTargetErrorMessage, e.RefKey, e.Index)
+	default:
+		return refTargetErrorMessage
+	}
+}
+
+// Unwrap lets errors.Is match ErrRefTarget and the added cause.
+func (e *RefTargetError) Unwrap() []error {
+	if e.Err == nil {
+		return []error{ErrRefTarget}
+	}
+	return []error{ErrRefTarget, e.Err}
+}
+
+// RefError names the reference whose file could not be used. A KeyError
+// around it names the file and key that hold the reference.
+type RefError struct {
+	// Target is the path as the configuration file spells it.
+	Target string
+	Err    error
+}
+
+func (e *RefError) Error() string { return fmt.Sprintf(refErrorFormat, e.Target, e.Err.Error()) }
+func (e *RefError) Unwrap() error { return e.Err }
+
+// ErrRefEmptyFile is the cause of a RefError whose file holds no value.
+var ErrRefEmptyFile = errors.New(emptyRefFileErrorMessage)
 
 // RefChainError describes a reference cycle or depth violation.
 type RefChainError struct {
