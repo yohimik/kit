@@ -202,6 +202,52 @@ func TestEndToEndMockDeadline(t *testing.T) {
 	}
 }
 
+func TestEndToEndDeadlineCause(t *testing.T) {
+	slow := errors.New("the upstream took too long")
+	mock := clock.NewMock(clock.MockOptions{})
+	cache, err := clock.NewCached(t.Context(), clock.CachedOptions{Interval: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, scheduler := range map[string]clock.Schedulerx{"system": clock.System{}, "cached": cache, "mock": mock} {
+		t.Run(name, func(t *testing.T) {
+			timed, cancelTimed := scheduler.WithTimeoutCause(t.Context(), time.Millisecond, slow)
+			defer cancelTimed()
+			dated, cancelDated := scheduler.WithDeadlineCause(t.Context(), scheduler.Now().Add(time.Millisecond), slow)
+			defer cancelDated()
+			plain, cancelPlain := scheduler.WithTimeoutCause(t.Context(), time.Millisecond, nil)
+			defer cancelPlain()
+			fired := scheduler.After(time.Millisecond)
+			mock.Advance(time.Millisecond)
+			<-fired
+			for _, expired := range []context.Context{timed, dated} {
+				<-expired.Done()
+				if !errors.Is(expired.Err(), context.DeadlineExceeded) || !errors.Is(context.Cause(expired), slow) {
+					t.Fatalf("expired with %v, cause %v", expired.Err(), context.Cause(expired))
+				}
+			}
+			<-plain.Done()
+			if !errors.Is(context.Cause(plain), context.DeadlineExceeded) {
+				t.Fatalf("a nil cause became %v", context.Cause(plain))
+			}
+			early, cancelEarly := scheduler.WithTimeoutCause(t.Context(), time.Hour, slow)
+			cancelEarly()
+			if !errors.Is(early.Err(), context.Canceled) || errors.Is(context.Cause(early), slow) {
+				t.Fatalf("cancellation ended with %v, cause %v", early.Err(), context.Cause(early))
+			}
+		})
+	}
+	stopped := errors.New("the parent stopped")
+	parent, stop := context.WithCancelCause(t.Context())
+	child, cancel := mock.WithTimeoutCause(parent, time.Hour, slow)
+	defer cancel()
+	stop(stopped)
+	<-child.Done()
+	if !errors.Is(context.Cause(child), stopped) {
+		t.Fatalf("the parent's cause was replaced by %v", context.Cause(child))
+	}
+}
+
 func TestEndToEndMockDeadlineFollowsParent(t *testing.T) {
 	var mock clock.Mock
 	parent, cancelParent := context.WithCancel(t.Context())

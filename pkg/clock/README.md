@@ -57,7 +57,9 @@ func poll(ctx context.Context, source clock.Schedulerx, check func() bool) error
 - `Since` and `Until` measure against `Now`. `Sleep` returns the context's error when the context ends first.
 - `NewTimer`, `NewTicker` and `AfterFunc` return `Timerx` and `Tickerx`. Read events from `Channel()`.
   A timer made by `AfterFunc` has a nil channel. `NewTicker` panics unless the interval is positive.
+  `After` returns the channel of a timer that cannot be stopped.
 - `WithDeadline` and `WithTimeout` return a context that ends with `context.DeadlineExceeded`.
+  `WithDeadlineCause` and `WithTimeoutCause` also set the error that `context.Cause` returns after expiry.
 - `System` forwards each call to the `time` and `context` packages. `*Cached` measures `Since` and `Until`
   from its sample and waits on the system clock.
 

@@ -187,6 +187,9 @@ func (m *Mock) NewTimer(interval time.Duration) Timerx {
 	return timer
 }
 
+// After returns the channel of a timer that only Set or Advance can fire.
+func (m *Mock) After(interval time.Duration) <-chan time.Time { return m.NewTimer(interval).Channel() }
+
 // NewTicker returns a ticker driven by Set and Advance. One update that
 // spans several intervals leaves only the first undelivered tick to receive.
 func (m *Mock) NewTicker(interval time.Duration) Tickerx {
@@ -243,11 +246,21 @@ func (m *Mock) AwaitTimers(ctx context.Context, count int) error {
 // when the mock reaches deadline. The parent's own deadline keeps following
 // the clock that created it.
 func (m *Mock) WithDeadline(parent context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+	return m.WithDeadlineCause(parent, deadline, context.DeadlineExceeded)
+}
+
+// WithDeadlineCause is WithDeadline with cause as the context.Cause of an
+// expired context. Err still returns context.DeadlineExceeded, and a nil
+// cause stands for it.
+func (m *Mock) WithDeadlineCause(parent context.Context, deadline time.Time, cause error) (context.Context, context.CancelFunc) {
+	if cause == nil {
+		cause = context.DeadlineExceeded
+	}
 	inner, cancelInner := context.WithCancelCause(parent)
 	ctx := &deadlineContext{Context: inner, deadline: deadline, done: make(chan struct{}), cancelInner: cancelInner}
-	ctx.timer = &mockTimer{clock: m, callback: func() { ctx.finish(context.DeadlineExceeded) }}
+	ctx.timer = &mockTimer{clock: m, callback: func() { ctx.finish(context.DeadlineExceeded, cause) }}
 	runCallback(ctx.start(inner))
-	return ctx, func() { ctx.finish(context.Canceled) }
+	return ctx, func() { ctx.finish(context.Canceled, context.Canceled) }
 }
 
 // An already canceled parent finishes the context from another goroutine.
@@ -256,7 +269,7 @@ func (m *Mock) WithDeadline(parent context.Context, deadline time.Time) (context
 func (c *deadlineContext) start(inner context.Context) func() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.stopFollowing = context.AfterFunc(inner, func() { c.finish(inner.Err()) })
+	c.stopFollowing = context.AfterFunc(inner, func() { c.finish(inner.Err(), context.Cause(inner)) })
 	if inner.Err() != nil {
 		return nil
 	}
@@ -269,6 +282,11 @@ func (c *deadlineContext) start(inner context.Context) func() {
 // WithTimeout returns WithDeadline(parent, Now().Add(timeout)).
 func (m *Mock) WithTimeout(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	return m.WithDeadline(parent, m.Now().Add(timeout))
+}
+
+// WithTimeoutCause returns WithDeadlineCause(parent, Now().Add(timeout), cause).
+func (m *Mock) WithTimeoutCause(parent context.Context, timeout time.Duration, cause error) (context.Context, context.CancelFunc) {
+	return m.WithDeadlineCause(parent, m.Now().Add(timeout), cause)
 }
 
 // The embedded context carries the cause for context.Cause. A separate done
@@ -300,7 +318,7 @@ func (c *deadlineContext) Err() error {
 	return c.err
 }
 
-func (c *deadlineContext) finish(err error) {
+func (c *deadlineContext) finish(err, cause error) {
 	c.mu.Lock()
 	if c.err != nil {
 		c.mu.Unlock()
@@ -310,7 +328,7 @@ func (c *deadlineContext) finish(err error) {
 	stopFollowing := c.stopFollowing
 	close(c.done)
 	c.mu.Unlock()
-	c.cancelInner(err)
+	c.cancelInner(cause)
 	stopFollowing()
 	c.timer.Stop()
 }

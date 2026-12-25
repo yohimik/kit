@@ -32,11 +32,16 @@ type Schedulerx interface {
 	// Sleep waits for the duration and returns the context's error if it ends first.
 	Sleep(context.Context, time.Duration) error
 	NewTimer(time.Duration) Timerx
+	// After returns the channel of a timer that cannot be stopped.
+	After(time.Duration) <-chan time.Time
 	// NewTicker panics unless the interval is positive.
 	NewTicker(time.Duration) Tickerx
 	AfterFunc(time.Duration, func()) Timerx
 	WithDeadline(context.Context, time.Time) (context.Context, context.CancelFunc)
 	WithTimeout(context.Context, time.Duration) (context.Context, context.CancelFunc)
+	// WithDeadlineCause and WithTimeoutCause make context.Cause return cause once the deadline passes.
+	WithDeadlineCause(context.Context, time.Time, error) (context.Context, context.CancelFunc)
+	WithTimeoutCause(context.Context, time.Duration, error) (context.Context, context.CancelFunc)
 }
 
 type systemTimer struct{ timer *time.Timer }
@@ -87,6 +92,19 @@ func (System) WithTimeout(ctx context.Context, timeout time.Duration) (context.C
 	return context.WithTimeout(ctx, timeout)
 }
 
+// After returns time.After(interval).
+func (System) After(interval time.Duration) <-chan time.Time { return time.After(interval) }
+
+// WithDeadlineCause returns context.WithDeadlineCause(ctx, deadline, cause).
+func (System) WithDeadlineCause(ctx context.Context, deadline time.Time, cause error) (context.Context, context.CancelFunc) {
+	return context.WithDeadlineCause(ctx, deadline, cause)
+}
+
+// WithTimeoutCause returns context.WithTimeoutCause(ctx, timeout, cause).
+func (System) WithTimeoutCause(ctx context.Context, timeout time.Duration, cause error) (context.Context, context.CancelFunc) {
+	return context.WithTimeoutCause(ctx, timeout, cause)
+}
+
 // Since measures from the cached sample, so it can lag by one interval.
 func (c *Cached) Since(start time.Time) time.Duration { return c.Now().Sub(start) }
 
@@ -117,6 +135,19 @@ func (c *Cached) WithDeadline(ctx context.Context, deadline time.Time) (context.
 // WithTimeout expires on the system clock.
 func (c *Cached) WithTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, timeout)
+}
+
+// After fires on the system clock.
+func (c *Cached) After(interval time.Duration) <-chan time.Time { return time.After(interval) }
+
+// WithDeadlineCause expires on the system clock.
+func (c *Cached) WithDeadlineCause(ctx context.Context, deadline time.Time, cause error) (context.Context, context.CancelFunc) {
+	return context.WithDeadlineCause(ctx, deadline, cause)
+}
+
+// WithTimeoutCause expires on the system clock.
+func (c *Cached) WithTimeoutCause(ctx context.Context, timeout time.Duration, cause error) (context.Context, context.CancelFunc) {
+	return context.WithTimeoutCause(ctx, timeout, cause)
 }
 
 type timerSource interface {
