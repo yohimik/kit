@@ -148,10 +148,12 @@ func (l *Logger) log(level Level, message string, fields []Field) {
 	l.opts.Dependencies.Backend.Log(level, message, fields...)
 }
 
-// Trace records one operation.
+// Trace records one operation. Go builds the field list before the call, so
+// on a hot path call it inside if IsEnabled(LevelTrace). Lazy defers one
+// value and does not replace that guard.
 func (l *Logger) Trace(message string, fields ...Field) { l.Log(LevelTrace, message, fields...) }
 
-// Debug records a decision.
+// Debug records a decision. Guard it with IsEnabled(LevelDebug) on a hot path, as with Trace.
 func (l *Logger) Debug(message string, fields ...Field) { l.Log(LevelDebug, message, fields...) }
 
 // Info records an outcome.

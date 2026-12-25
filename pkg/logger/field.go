@@ -2,6 +2,7 @@ package logger
 
 import (
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -16,9 +17,15 @@ const (
 	keyFound        = true
 	keyMissing      = false
 	omittedKey      = ""
+	// A field must not replace the event's own time, level or message, and a
+	// second copy of the key would be read differently by different parsers.
+	reservedKeyPrefix = "fields."
 )
 
 // Field is a named value. Keep referenced values immutable while logging.
+// The built-in formats write a field keyed "time", "level" or "message" as
+// "fields.time", "fields.level" or "fields.message", because the event owns
+// those keys. For a repeated key the last value wins.
 type Field struct {
 	Key   string
 	Value any
@@ -90,7 +97,15 @@ type HexBytes []byte
 // String returns the bytes in lower-case hexadecimal.
 func (b HexBytes) String() string { return hex.EncodeToString(b) }
 
-// Any creates a field for other values.
+// Stringer creates a field that writes the text of value.String().
+func Stringer(key string, value fmt.Stringer) Field { return Field{Key: key, Value: value} }
+
+// Errs creates a field listing error messages. The list is retained, not copied.
+func Errs(key string, errs []error) Field { return Field{Key: key, Value: errs} }
+
+// Any creates a field for other values. A value with a String method is
+// written as that text, and a list of errors as their messages. JSON
+// encodes every other value, so a struct without exported fields is empty.
 func Any(key string, value any) Field { return Field{Key: key, Value: value} }
 
 // Zerolog allows duplicate keys. Resolve overrides without a map on small events.
@@ -104,10 +119,6 @@ func (r Record) visitFields(visit func(Field)) {
 		}
 	}
 	for i, field := range fields {
-		switch field.Key {
-		case timeKey, levelKey, messageKey:
-			continue
-		}
 		if field.IsOmitted() {
 			continue
 		}
@@ -116,6 +127,10 @@ func (r Record) visitFields(visit func(Field)) {
 		}
 		if last == nil && isKeyPresent(fields[i+nextIndex:], field.Key) {
 			continue
+		}
+		switch field.Key {
+		case timeKey, levelKey, messageKey:
+			field.Key = reservedKeyPrefix + field.Key
 		}
 		visit(field)
 	}

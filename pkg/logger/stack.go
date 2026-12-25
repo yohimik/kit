@@ -50,8 +50,8 @@ func WithStack(err error) error {
 
 func isNilError(err error) bool { return err == nil || isNilPointer(err) }
 
-func isNilPointer(err error) bool {
-	value := reflect.ValueOf(err)
+func isNilPointer(candidate any) bool {
+	value := reflect.ValueOf(candidate)
 	return value.Kind() == reflect.Pointer && value.IsNil()
 }
 

@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -10,6 +11,7 @@ const (
 	defaultTimeFormat = ""
 	timeBufferBytes   = 64
 	emptyTimeBytes    = 0
+	emptyMessage      = ""
 )
 
 type jsonWriter struct{ out *recorder }
@@ -23,40 +25,55 @@ func (w jsonWriter) Write(line []byte) (int, error) {
 func newJSONEncoder(out *recorder) func(Record) {
 	settings := out.opts.OverrideSettings
 	log := zerolog.New(jsonWriter{out: out})
+	layout := eventLayout{stamp: settings.TimeFormat, field: settings.TimeFormat, isEmptyMessageOmitted: settings.IsEmptyMessageOmitted}
 	if settings.AreFieldsFirst {
-		return newFieldsFirstEncoder(log, settings.TimeFormat)
+		return newFieldsFirstEncoder(log, layout)
 	}
-	return newEventEncoder(log, settings.TimeFormat)
+	return newEventEncoder(log, layout)
 }
 
-func newEventEncoder(log zerolog.Logger, layout string) func(Record) {
+// Pretty output shortens the event's own time and leaves time fields whole.
+type eventLayout struct {
+	stamp                 string
+	field                 string
+	isEmptyMessageOmitted bool
+}
+
+func (l eventLayout) appendMessage(event *zerolog.Event, message string) *zerolog.Event {
+	if l.isEmptyMessageOmitted && message == emptyMessage {
+		return event
+	}
+	return event.Str(messageKey, message)
+}
+
+func newEventEncoder(log zerolog.Logger, layout eventLayout) func(Record) {
 	return func(record Record) {
-		event := appendTime(log.Log().Str(levelKey, record.Level.String()), record.Time, layout)
-		event.Str(messageKey, record.Message)
-		record.visitFields(func(field Field) { appendValue(event, field) })
+		event := appendTime(log.Log().Str(levelKey, record.Level.String()), timeKey, record.Time, layout.stamp)
+		layout.appendMessage(event, record.Message)
+		record.visitFields(func(field Field) { appendValue(event, field, layout.field) })
 		event.Send()
 	}
 }
 
-func newFieldsFirstEncoder(log zerolog.Logger, layout string) func(Record) {
+func newFieldsFirstEncoder(log zerolog.Logger, layout eventLayout) func(Record) {
 	return func(record Record) {
 		event := log.Log().Str(levelKey, record.Level.String())
-		record.visitFields(func(field Field) { appendValue(event, field) })
-		appendTime(event, record.Time, layout).Str(messageKey, record.Message).Send()
+		record.visitFields(func(field Field) { appendValue(event, field, layout.field) })
+		layout.appendMessage(appendTime(event, timeKey, record.Time, layout.stamp), record.Message).Send()
 	}
 }
 
 // Zerolog reads its time layout from a process-wide variable. Format a
 // configured layout here so loggers with different layouts can coexist.
-func appendTime(event *zerolog.Event, stamp time.Time, layout string) *zerolog.Event {
+func appendTime(event *zerolog.Event, key string, stamp time.Time, layout string) *zerolog.Event {
 	if layout == defaultTimeFormat {
-		return event.Time(timeKey, stamp)
+		return event.Time(key, stamp)
 	}
 	var buffer [timeBufferBytes]byte
-	return event.Bytes(timeKey, stamp.AppendFormat(buffer[:emptyTimeBytes], layout))
+	return event.Bytes(key, stamp.AppendFormat(buffer[:emptyTimeBytes], layout))
 }
 
-func appendValue(event *zerolog.Event, field Field) {
+func appendValue(event *zerolog.Event, field Field, layout string) {
 	switch value := field.Value.(type) {
 	case string:
 		event.Str(field.Key, value)
@@ -71,7 +88,7 @@ func appendValue(event *zerolog.Event, field Field) {
 	case bool:
 		event.Bool(field.Key, value)
 	case time.Time:
-		event.Time(field.Key, value)
+		appendTime(event, field.Key, value, layout)
 	case time.Duration:
 		event.Dur(field.Key, value)
 	case error:
@@ -82,6 +99,15 @@ func appendValue(event *zerolog.Event, field Field) {
 		event.Bytes(field.Key, value)
 	case HexBytes:
 		event.Hex(field.Key, value)
+	case []error:
+		event.Errs(field.Key, value)
+	case fmt.Stringer:
+		// Zerolog would call String on a nil pointer with a value receiver.
+		if isNilPointer(value) {
+			event.Interface(field.Key, nil)
+			return
+		}
+		event.Stringer(field.Key, value)
 	default:
 		event.Interface(field.Key, value)
 	}

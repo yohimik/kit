@@ -28,7 +28,7 @@ const (
 	invalidLevelFormat        = "logger: unsupported minimum level %d"
 	invalidFormatMessage      = "logger: format must be json, text or pretty"
 	conflictingFormatsMessage = "logger: choose either Format or Formatter"
-	writeFailureMessage       = "logger: cannot write event"
+	writeFailureFormat        = "logger: cannot write event: %v\n"
 	invalidBatchSizeMessage   = "logger: batch size cannot be negative"
 	invalidIntervalMessage    = "logger: flush interval cannot be negative"
 )
@@ -63,13 +63,17 @@ type Options struct {
 type Settings struct {
 	Level  Level
 	Format Format
-	// TimeFormat is a time layout such as time.RFC3339Nano for event timestamps.
+	// TimeFormat is a time layout such as time.RFC3339Nano for event
+	// timestamps and Time fields.
 	// Empty writes RFC 3339 seconds in JSON, RFC 3339 milliseconds in text
 	// and the time of day in pretty output.
 	TimeFormat string
 	// AreFieldsFirst moves the fields of a JSON event before time and
 	// message, the order zerolog writes. The default puts them last.
 	AreFieldsFirst bool
+	// IsEmptyMessageOmitted leaves the message key out of a JSON event
+	// whose message is empty. Text always writes the key.
+	IsEmptyMessageOmitted bool
 	// IsColorOmitted writes pretty events without ANSI colors, as a nonempty NO_COLOR does.
 	IsColorOmitted bool
 	// IsStackOmitted suppresses automatic stack traces for error and fatal events.
@@ -134,8 +138,8 @@ func (d *Dependencies) fillDefaults() {
 	}
 }
 
-func reportFailure(error) {
-	fmt.Fprintln(os.Stderr, writeFailureMessage)
+func reportFailure(err error) {
+	fmt.Fprintf(os.Stderr, writeFailureFormat, err)
 }
 
 type recorder struct {

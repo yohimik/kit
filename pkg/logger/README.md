@@ -43,6 +43,9 @@ log.Debug("plan ready", logger.Lazy("plan", func() any { return plan.Describe() 
 - `With` calls the function at once and keeps the result for every event of the child.
 - The guard costs nothing for a disabled level. `Lazy` allocates its closure when the closure captures variables.
   `BenchmarkDisabledField` compares an eager field, the guard and `Lazy`.
+- On a hot path, put every `Trace` and `Debug` call inside the guard. Go builds the field list and boxes each
+  value before the call, so a disabled call with a few fields still allocates. `Lazy` defers one value and
+  does not replace the guard.
 
 ## Log failures
 
@@ -138,7 +141,8 @@ logger.GetLogger(ctx).Warn("retrying", logger.Int("attempt", 2))
 03:04:05 WRN slow tries=2 worker=api
 ```
 
-- All three reserve `time`, `level` and `message`. Text also reserves `msg`. For repeated keys the last value wins.
+- All three reserve `time`, `level` and `message`. Text also reserves `msg`. A field with a reserved key is
+  kept under `fields.` and its key, such as `fields.message`. For repeated keys the last value wins.
   Each event carries `time`, including the zero time of an unset mock clock.
 - JSON writes `level`, `time`, `message` and then the fields. Set `Settings.AreFieldsFirst` to write `level`,
   the fields, `time` and `message`, the order zerolog itself uses. Text and pretty output keep their own order.
@@ -146,6 +150,11 @@ logger.GetLogger(ctx).Warn("retrying", logger.Int("attempt", 2))
   Set `Settings.IsColorOmitted` or a nonempty `NO_COLOR` variable for plain lines. The logger reads `NO_COLOR` once in `New`
   and never checks whether the output is a terminal.
 - Pretty output decodes each encoded event again. Use JSON or text for high-volume output.
+- Set `Settings.IsEmptyMessageOmitted` to leave `message` out of a JSON event whose message is empty.
+  Text always writes the key.
+- `Settings.TimeFormat` also formats `logger.Time` fields in all three formats. `Duration` and error fields in
+  JSON and pretty output follow zerolog's process-wide `DurationFieldUnit`, `DurationFieldInteger` and
+  `ErrorMarshalFunc`, so a program that changes those changes this output.
 - `Settings.TimeFormat` takes a Go time layout such as `time.RFC3339Nano`. When empty, JSON writes RFC 3339 with whole seconds,
   text writes RFC 3339 with milliseconds and pretty writes the time of day as `15:04:05`.
   The layout belongs to one logger. It leaves zerolog's process-wide time format and other loggers unchanged.
@@ -165,6 +174,9 @@ Use `Str`, `Int`, `Int64`, `Uint64`, `Float64`, `Bool`, `Time`, `Duration` and `
   inherited field of the same key in place. Use `Any("error", nil)` to write `null`.
   Both return the zero `Field`. A formatter or backend of your own should skip a field whose `IsOmitted()` is true.
 - A backend of your own receives a `Hex` value as `logger.HexBytes` and can call its `String` method.
+- `Stringer` writes the text of a value's `String` method and `Errs` writes a list of error messages.
+  `Any` does the same for those two kinds of value. JSON encodes every other value passed to `Any`,
+  so a struct without exported fields is written as `{}`.
 Keep credentials, raw flag values and private error details out of events.
 
 ## Transform or format an event
@@ -189,8 +201,8 @@ For a custom encoding, leave `Settings.Format` empty and supply a `Formatterx` i
 method receives the transformed fields in order, including repeated keys. Treat them as read-only.
 Return the complete event with any required line terminator. Returning an error discards the bytes.
 
-`Dependencies.OnError` receives formatter failures, write errors and `io.ErrShortWrite`. The default prints a short diagnostic to standard error
-without including the event or the underlying error. Avoid reporting persistent failures through the failing output.
+`Dependencies.OnError` receives formatter failures, write errors and `io.ErrShortWrite`. The default prints `logger: cannot write event:` and the error to standard error,
+without the event. Set your own hook if those errors can carry private values. Avoid reporting persistent failures through the failing output.
 Hooks must support concurrent calls. A timed flush runs its error hook on the timer goroutine. See the [integration tests](integration_test.go).
 
 ## Use another backend

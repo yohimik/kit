@@ -90,6 +90,7 @@ func TestEndToEndJSON(t *testing.T) {
 		"level": "info", "message": "done", "time": "2026-01-02T03:04:05Z",
 		"item": "a\nc", "attempt": float64(0), "retry": false, "change": float64(-12), "size": float64(42),
 		"ratio": 0.5, "elapsed": 1.5, "started": "2026-01-02T03:04:05Z", "error": "failed", "ports": []any{float64(80), float64(443)},
+		"fields.time": "fake", "fields.message": "fake", "fields.level": "fake",
 	}}
 	if got := readEvents(t, &output); !reflect.DeepEqual(got, want) {
 		t.Fatalf("events = %#v, want %#v", got, want)
@@ -209,7 +210,7 @@ func TestEndToEndZeroTimestamp(t *testing.T) {
 			OverrideSettings: logger.Settings{Format: format},
 			Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{})},
 		})
-		log.Info("frozen", logger.Str("time", "ignored"))
+		log.Info("frozen")
 		if line := out.String(); strings.Count(line, "time") != 1 || !strings.Contains(line, "0001-01-01T00:00:00") {
 			t.Fatalf("%s event without its zero timestamp: %q", format, line)
 		}
@@ -237,8 +238,8 @@ func TestEndToEndPretty(t *testing.T) {
 				OverrideSettings: tc.settings,
 				Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
 			})
-			log.With(logger.Str("worker", "api")).Warn("slow", logger.Int("tries", 2), logger.Str("time", "ignored"))
-			if got := out.String(); !strings.HasPrefix(got, tc.want) || strings.Count(got, "\n") != 1 || strings.Contains(got, "ignored") {
+			log.With(logger.Str("worker", "api")).Warn("slow", logger.Int("tries", 2))
+			if got := out.String(); !strings.HasPrefix(got, tc.want) || strings.Count(got, "\n") != 1 {
 				t.Fatalf("pretty event %q, want prefix %q", got, tc.want)
 			}
 		})
@@ -580,7 +581,7 @@ func TestEndToEndFieldsFirst(t *testing.T) {
 			OverrideSettings: test.settings,
 			Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
 		})
-		log.With(logger.Str("worker", "api")).Info("done", logger.Int("tries", 2), logger.Str("message", "fake"))
+		log.With(logger.Str("worker", "api")).Info("done", logger.Int("tries", 2))
 		if got := strings.TrimSpace(out.String()); got != test.want {
 			t.Fatalf("event %s, want %s", got, test.want)
 		}
@@ -662,7 +663,7 @@ func TestEndToEndDefaultErrorReport(t *testing.T) {
 	})
 	log.Info("private message")
 	got, err := os.ReadFile(file.Name())
-	if err != nil || string(got) != "logger: cannot write event\n" {
+	if err != nil || string(got) != "logger: cannot write event: private output details\n" {
 		t.Fatalf("report %q, error %v", got, err)
 	}
 }

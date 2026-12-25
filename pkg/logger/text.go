@@ -11,7 +11,8 @@ const noProgramCounter = 0
 // Use the text handler's quoting rules without first decoding a JSON line.
 func newTextEncoder(out *recorder) func(Record) {
 	// TextHandler serializes writes and returns errors after unlocking.
-	handler := slog.NewTextHandler(out, &slog.HandlerOptions{ReplaceAttr: newTextAttribute(out.opts.OverrideSettings.TimeFormat)})
+	layout := out.opts.OverrideSettings.TimeFormat
+	handler := slog.NewTextHandler(out, &slog.HandlerOptions{ReplaceAttr: newTextAttribute(layout)})
 	return func(record Record) {
 		entry := slog.NewRecord(record.Time, slog.Level(record.Level), record.Message, noProgramCounter)
 		if record.Time.IsZero() {
@@ -19,9 +20,10 @@ func newTextEncoder(out *recorder) func(Record) {
 			entry.AddAttrs(slog.Time(timeKey, record.Time))
 		}
 		record.visitFields(func(field Field) {
-			if field.Key != slog.MessageKey {
-				entry.AddAttrs(newTextField(field))
+			if field.Key == slog.MessageKey {
+				field.Key = reservedKeyPrefix + field.Key
 			}
+			entry.AddAttrs(newTextField(field, layout))
 		})
 		if err := handler.Handle(context.Background(), entry); err != nil {
 			out.opts.Dependencies.OnError(err)
@@ -30,9 +32,15 @@ func newTextEncoder(out *recorder) func(Record) {
 }
 
 // The text handler would print the raw bytes of a named byte slice.
-func newTextField(field Field) slog.Attr {
-	if digest, isHex := field.Value.(HexBytes); isHex {
-		return slog.String(field.Key, digest.String())
+// A time field follows the configured layout, as the event's own time does.
+func newTextField(field Field, layout string) slog.Attr {
+	switch value := field.Value.(type) {
+	case HexBytes:
+		return slog.String(field.Key, value.String())
+	case time.Time:
+		if layout != defaultTimeFormat {
+			return slog.String(field.Key, value.Format(layout))
+		}
 	}
 	return slog.Any(field.Key, field.Value)
 }

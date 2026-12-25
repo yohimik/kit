@@ -26,7 +26,11 @@ func newPrettyEncoder(out *recorder) func(Record) {
 		NoColor:         isPlain,
 		FormatTimestamp: formatPrettyTime(isPlain),
 	}
-	return newEventEncoder(zerolog.New(console), cmp.Or(settings.TimeFormat, prettyTimeFormat))
+	return newEventEncoder(zerolog.New(console), eventLayout{
+		stamp:                 cmp.Or(settings.TimeFormat, prettyTimeFormat),
+		field:                 settings.TimeFormat,
+		isEmptyMessageOmitted: settings.IsEmptyMessageOmitted,
+	})
 }
 
 // The event already carries the configured layout. Parsing it again with
