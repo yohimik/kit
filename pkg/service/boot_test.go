@@ -291,6 +291,21 @@ func TestEndToEndConfigLoggerBridge(t *testing.T) {
 	if strings.Contains(out.String(), "skipped") {
 		t.Fatal("a disabled level reached the logger")
 	}
+	out.Reset()
+	failure := errors.New("unreadable")
+	bridge.Log(config.LevelError, "failed", config.Err(failure), config.Err(nil), config.Str("file", "app.json"), config.Any("keys", []string{"a"}))
+	if line := out.String(); !strings.Contains(line, `"error":"unreadable","file":"app.json","keys":["a"]`) || !strings.Contains(line, `"stack":`) {
+		t.Fatalf("typed fields wrote %s", line)
+	}
+	out.Reset()
+	plain := service.NewConfigLogger(service.ConfigLoggerOptions{
+		OverrideSettings: service.ConfigLoggerSettings{IsStackOmitted: true},
+		Dependencies:     service.ConfigLoggerDependencies{Logger: log},
+	})
+	plain.Log(config.LevelError, "failed", config.Err(failure))
+	if line := out.String(); !strings.Contains(line, `"error":"unreadable"`) || strings.Contains(line, `"stack":`) {
+		t.Fatalf("the stack was not omitted from %s", line)
+	}
 	silent := service.NewConfigLogger(service.ConfigLoggerOptions{})
 	silent.Log(config.LevelError, "discarded")
 	if silent.Enabled(config.LevelError) {
@@ -324,5 +339,23 @@ func TestEndToEndFieldsFirstLogSettings(t *testing.T) {
 	defer invalid.Stop()
 	if err := invalid.Load(); err == nil || !strings.Contains(err.Error(), "fieldsFirst") {
 		t.Fatalf("an invalid fieldsFirst returned %v", err)
+	}
+}
+
+func TestEndToEndEmptyMessageLogSettings(t *testing.T) {
+	var out bytes.Buffer
+	s := service.New(service.Options{
+		Dependencies: service.Dependencies{
+			Tree: &config.Tree{Root: map[string]any{"logger": map[string]any{"omitEmptyMessage": true}}},
+			Log:  logger.Dependencies{Output: &out},
+		},
+	})
+	defer s.Stop()
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	s.Logger().Info("", logger.Int("port", 8080))
+	if !strings.HasSuffix(out.String(), `,"port":8080}`+"\n") || strings.Contains(out.String(), "message") {
+		t.Fatalf("the empty message was written in %q", out.String())
 	}
 }

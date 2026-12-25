@@ -11,9 +11,17 @@ type ConfigLogger struct {
 	log *logger.Logger
 }
 
-// ConfigLoggerOptions supplies the logger that receives configuration events.
+// ConfigLoggerOptions separates how events are written from the logger that
+// receives them.
 type ConfigLoggerOptions struct {
-	Dependencies ConfigLoggerDependencies
+	OverrideSettings ConfigLoggerSettings
+	Dependencies     ConfigLoggerDependencies
+}
+
+// ConfigLoggerSettings controls what the adapter adds to events.
+type ConfigLoggerSettings struct {
+	// IsStackOmitted keeps an error event from gaining a stack field.
+	IsStackOmitted bool
 }
 
 // ConfigLoggerDependencies holds the caller-owned logger. Nil discards the events.
@@ -23,7 +31,10 @@ type ConfigLoggerDependencies struct {
 
 // NewConfigLogger adapts a logger without copying or flushing it.
 func NewConfigLogger(opts ConfigLoggerOptions) ConfigLogger {
-	return ConfigLogger{log: logger.Wrap(logger.WrapOptions{Dependencies: logger.WrapDependencies{Backend: opts.Dependencies.Logger}})}
+	return ConfigLogger{log: logger.Wrap(logger.WrapOptions{
+		OverrideSettings: logger.WrapSettings{IsStackOmitted: opts.OverrideSettings.IsStackOmitted},
+		Dependencies:     logger.WrapDependencies{Backend: opts.Dependencies.Logger},
+	})}
 }
 
 func logLevel(level config.Level) logger.Level {
@@ -54,7 +65,24 @@ func (c ConfigLogger) Enabled(level config.Level) bool {
 func (c ConfigLogger) Log(level config.Level, event string, fields ...config.Field) {
 	values := make([]logger.Field, len(fields))
 	for i, field := range fields {
-		values[i] = logger.Any(field.Key, field.Value())
+		values[i] = logField(field)
 	}
 	c.log.Log(logLevel(level), event, values...)
+}
+
+// Keep each kind typed, so a backend of the application's own sees an error
+// as an error and not as a boxed value.
+func logField(field config.Field) logger.Field {
+	switch field.Kind() {
+	case config.KindString:
+		return logger.Str(field.Key, field.Text())
+	case config.KindInt:
+		return logger.Int64(field.Key, field.Number())
+	case config.KindBool:
+		return logger.Bool(field.Key, field.Flag())
+	case config.KindError:
+		return logger.NamedErr(field.Key, field.Cause())
+	default:
+		return logger.Any(field.Key, field.Value())
+	}
 }

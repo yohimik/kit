@@ -15,13 +15,14 @@ func SettingsFields(dst *Settings) kitconfig.Fields {
 
 func configgenSettingsLogSettingsFields(dst *LogSettings) kitconfig.Fields {
 	return kitconfig.Fields{
-		"level":         setLogLevel(&dst.Level),
-		"format":        setLogFormat(&dst.Format),
-		"timeformat":    kitconfig.String(&dst.TimeFormat),
-		"fieldsfirst":   kitconfig.Bool(&dst.AreFieldsFirst),
-		"omitcolor":     kitconfig.Bool(&dst.IsColorOmitted),
-		"omitstack":     setOmitStack(&dst.IsStackOmitted),
-		"batchsize":     setBatchSize(&dst.BatchSize),
-		"flushinterval": setFlushInterval(&dst.FlushInterval),
+		"level":            setLogLevel(&dst.Level),
+		"format":           setLogFormat(&dst.Format),
+		"timeformat":       kitconfig.String(&dst.TimeFormat),
+		"fieldsfirst":      kitconfig.Bool(&dst.AreFieldsFirst),
+		"omitemptymessage": kitconfig.Bool(&dst.IsEmptyMessageOmitted),
+		"omitcolor":        kitconfig.Bool(&dst.IsColorOmitted),
+		"omitstack":        setOmitStack(&dst.IsStackOmitted),
+		"batchsize":        setBatchSize(&dst.BatchSize),
+		"flushinterval":    setFlushInterval(&dst.FlushInterval),
 	}
 }

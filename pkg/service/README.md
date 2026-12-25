@@ -104,7 +104,8 @@ A `worker.json` file can contain both logger settings and application settings.
 - Without an injected logger, `Load` applies the `logger` section to `OverrideSettings.Logger`. Use a lower-case level,
   a `json`, `text` or `pretty` format, a nonnegative event count and a duration such as `250ms`.
   `logger.timeFormat` takes a Go time layout such as `2006-01-02T15:04:05.999999999Z07:00`,
-  `logger.fieldsFirst` writes JSON fields before `time` and `message`, and
+  `logger.fieldsFirst` writes JSON fields before `time` and `message`,
+  `logger.omitEmptyMessage` leaves an empty `message` out of a JSON event, and
   `logger.omitColor` turns off colors in [pretty output](../logger#choose-a-format).
   Unset fields keep the program defaults. The service clock supplies timestamps by default.
 - Set `logger.level` to `fatal` to record only fatal events. Set `logger.omitStack` to `true` to skip automatic
@@ -172,7 +173,9 @@ if err := worker.Load(); err != nil {
   flushes the boot logger and leaves it open. A failed load reports through the boot logger.
   With a boot logger the service does not inherit the context logger. `Dependencies.Logger` takes precedence over both.
 - `service.NewConfigLogger` adapts a Kit logger to `config.Loggerx` for a loader the application builds itself.
-  The service context already carries the same adapter.
+  The service context already carries the same adapter. It passes each field with its type, so an error
+  stays an error. Set `OverrideSettings.IsStackOmitted` to keep error events without a `stack` field.
+  The logger can be any `logger.Loggerx`, including one that the application swaps after startup.
 
 ```go
 loader := config.NewLoader(config.Options{Dependencies: config.Dependencies{

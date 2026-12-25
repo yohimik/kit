@@ -20,14 +20,15 @@ const (
 // LogSettings controls the logger created by Load. Its zero value writes
 // unbatched JSON at info and above with automatic error traces.
 type LogSettings struct {
-	Level          logger.Level  `config:",setter=setLogLevel"`
-	Format         logger.Format `config:",setter=setLogFormat"`
-	TimeFormat     string
-	AreFieldsFirst bool          `config:"fieldsFirst"`
-	IsColorOmitted bool          `config:"omitColor"`
-	IsStackOmitted bool          `config:"omitStack,setter=setOmitStack"`
-	BatchSize      int           `config:",setter=setBatchSize"`
-	FlushInterval  time.Duration `config:",setter=setFlushInterval"`
+	Level                 logger.Level  `config:",setter=setLogLevel"`
+	Format                logger.Format `config:",setter=setLogFormat"`
+	TimeFormat            string
+	AreFieldsFirst        bool          `config:"fieldsFirst"`
+	IsEmptyMessageOmitted bool          `config:"omitEmptyMessage"`
+	IsColorOmitted        bool          `config:"omitColor"`
+	IsStackOmitted        bool          `config:"omitStack,setter=setOmitStack"`
+	BatchSize             int           `config:",setter=setBatchSize"`
+	FlushInterval         time.Duration `config:",setter=setFlushInterval"`
 }
 
 func setLogLevel(dst *logger.Level) config.Setter {
