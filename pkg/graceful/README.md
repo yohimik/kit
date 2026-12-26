@@ -84,6 +84,9 @@ defer s.Close()
   Bound the cleanup yourself.
 - `Interrupt()` and `Terminate()` still close on the first signal of each kind.
 - With `WithSoftShutdown` this matches `signal.NotifyContext` for `os.Interrupt` and `syscall.SIGTERM`.
+  The cause reads `graceful: soft shutdown requested by interrupt` where `signal.NotifyContext` gives
+  `interrupt signal received`. `net/http` returns the cause's text as a request error, so an application
+  that shows that text and moves from `NotifyContext` should word the cause itself from `SoftSignal()`.
 
 ## Listen by signal
 
