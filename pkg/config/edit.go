@@ -90,7 +90,7 @@ type Edit struct {
 // ApplyEdits writes one backup for the batch. JSON preserves surrounding bytes.
 // YAML is re-encoded and TOML returns ErrTOMLEdit.
 func ApplyEdits(ctx context.Context, path string, edits []Edit) error {
-	p, err := PrepareEdits(ctx, PrepareOptions{Path: path, Edits: edits})
+	p, err := PrepareEdits(ctx, PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: edits}})
 	if err != nil {
 		return err
 	}
@@ -112,6 +112,11 @@ type PreparedEdit struct {
 
 // PrepareOptions selects a file and an ordered batch of edits to preview.
 type PrepareOptions struct {
+	OverrideSettings PrepareSettings
+}
+
+// PrepareSettings names the file and the edits to render against it.
+type PrepareSettings struct {
 	Path  string
 	Edits []Edit
 }
@@ -119,7 +124,7 @@ type PrepareOptions struct {
 // PrepareEdits renders every edit against the file's current bytes without
 // writing anything — the validating half of ApplyEdits.
 func PrepareEdits(ctx context.Context, opts PrepareOptions) (*PreparedEdit, error) {
-	path, edits := opts.Path, opts.Edits
+	path, edits := opts.OverrideSettings.Path, opts.OverrideSettings.Edits
 	if err := contextError(ctx); err != nil {
 		return nil, err
 	}
@@ -222,19 +227,19 @@ func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (s
 	path, keyPath := location.path, location.keyPath
 	source, err := l.readSource(ctx, r.log, path)
 	if err != nil {
-		return emptyPath, nil, &FileError{Path: path, Err: err}
+		return emptyPath, nil, newFileError(path, err)
 	}
 	edit := editSource{fileSource: source, loader: l}
 	doc, err := edit.decode(ctx)
 	if err != nil {
-		return emptyPath, nil, &FileError{Path: path, Err: err}
+		return emptyPath, nil, newFileError(path, err)
 	}
 	root := doc
 	for depth := rootDepth; ; depth++ {
 		rest := keyPath[depth:]
 		node, err := l.editObject(doc, rest)
 		if err != nil {
-			return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
+			return emptyPath, nil, newKeyError(path, editKeyPath(keyPath[:depth]), err)
 		}
 		if node == nil {
 			return path, keyPath, nil
@@ -245,7 +250,7 @@ func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (s
 		if len(rest) != noEntries {
 			value, isLocal, err = lookupEditKey(node, rest[firstIndex])
 			if err != nil {
-				return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
+				return emptyPath, nil, newKeyError(path, editKeyPath(keyPath[:depth]), err)
 			}
 		}
 		if isRef && (len(node) == referenceKeyCount || !isLocal) {
@@ -253,11 +258,11 @@ func (r *refResolver) resolveEdit(ctx context.Context, location editLocation) (s
 				return emptyPath, nil, l.editConflict(location, depth, ErrRefEdit)
 			}
 			if err := edit.checkReferenceOwner(root, keyPath[:depth]); err != nil {
-				return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
+				return emptyPath, nil, newKeyError(path, editKeyPath(keyPath[:depth]), err)
 			}
 			targets, _, err := r.readRefTargets(ctx, node, path)
 			if err != nil {
-				return emptyPath, nil, &KeyError{File: path, Key: editKeyPath(keyPath[:depth]), Err: err}
+				return emptyPath, nil, newKeyError(path, editKeyPath(keyPath[:depth]), err)
 			}
 			if len(targets) > singleTargetCount {
 				return emptyPath, nil, l.editConflict(location, depth, ErrMultiRefEdit)
@@ -458,16 +463,14 @@ func editKeyPath(keys []string) string {
 func (l *Loader) editConflict(location editLocation, depth int, cause error) error {
 	keys := location.keyPath
 	if len(keys) == noEntries {
-		return &KeyError{File: location.path, Key: documentLabel, Err: cause}
+		return newKeyError(location.path, documentLabel, cause)
 	}
 	key := keys[len(keys)-keyDepthStep]
 	at := editKeyPath(keys[:depth])
 	if cause == ErrMultiRefEdit {
-		return &KeyError{File: location.path, Key: at,
-			Err: fmt.Errorf(mergedEditErrorFormat, cause, key, l.opts.OverrideSettings.RefKey, l.opts.OverrideSettings.RefKey)}
+		return newKeyError(location.path, at, fmt.Errorf(mergedEditErrorFormat, cause, key, l.opts.OverrideSettings.RefKey, l.opts.OverrideSettings.RefKey))
 	}
-	return &KeyError{File: location.path, Key: at,
-		Err: fmt.Errorf(composedEditErrorFormat, cause, key, l.opts.OverrideSettings.RefKey, l.opts.OverrideSettings.RefKey)}
+	return newKeyError(location.path, at, fmt.Errorf(composedEditErrorFormat, cause, key, l.opts.OverrideSettings.RefKey, l.opts.OverrideSettings.RefKey))
 }
 
 // StringMapAt reads a string-valued object at keyPath. A missing key returns nil.

@@ -70,7 +70,7 @@ func TestEndToEndEditBatchRoundTrip(t *testing.T) {
 				{KeyPath: []string{"flow", "build"}, Value: []string{"new"}},
 				{KeyPath: []string{"tags"}, Value: []string(nil)},
 			}
-			batch, err := PrepareEdits(ctx, PrepareOptions{Path: path, Edits: edits})
+			batch, err := PrepareEdits(ctx, PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: edits}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -593,7 +593,7 @@ func TestEndToEndEditTargetChangesWhilePreparing(t *testing.T) {
 			t.Skipf("symbolic links are unavailable: %v", err)
 		}
 	}
-	_, err = PrepareEdits(WithLogger(t.Context(), preparedHook{onPrepared: swap}), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"name"}, Value: "new"}}})
+	_, err = PrepareEdits(WithLogger(t.Context(), preparedHook{onPrepared: swap}), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"name"}, Value: "new"}}}})
 	if err == nil || !strings.Contains(err.Error(), "symbolic link") || readBack(t, linkTarget) != body {
 		t.Fatalf("target replaced by a link while preparing: %v", err)
 	}
@@ -622,7 +622,7 @@ func TestEndToEndCommitRefusesReplacedTarget(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: body})
-			prepared, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"name"}, Value: "new"}}})
+			prepared, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"name"}, Value: "new"}}}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -655,7 +655,7 @@ func TestEndToEndResolveEditConflicts(t *testing.T) {
 		path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: tc.body})
 		owner, keys, err := resolveEdit(t, path, tc.keys)
 		var keyErr *KeyError
-		if !errors.Is(err, tc.cause) || !errors.As(err, &keyErr) || keyErr.Key != tc.at || owner != "" || keys != nil {
+		if !errors.Is(err, tc.cause) || !errors.As(err, &keyErr) || keyErr.Key() != tc.at || owner != "" || keys != nil {
 			t.Errorf("%s %q resolved to %q %q, %v", tc.body, tc.keys, owner, keys, err)
 		}
 	}

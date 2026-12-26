@@ -494,7 +494,7 @@ func BenchmarkResolveEdit(b *testing.B) {
 
 func BenchmarkShellCondition(b *testing.B) {
 	requireShell(b)
-	shell := Shell{Env: []string{"STAGE=production"}}
+	shell := Shell{OverrideSettings: ShellSettings{Env: []string{"STAGE=production"}}}
 	dir := b.TempDir()
 	ctx := b.Context()
 	b.ReportAllocs()

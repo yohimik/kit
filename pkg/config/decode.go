@@ -38,7 +38,7 @@ func DecodeObject(val any, at string, f Fields) error {
 		path := KeyPath(at, key)
 		set, isKnown := f[Fold(key)]
 		if !isKnown {
-			return &UnknownKeyError{Key: path}
+			return NewUnknownKeyError(UnknownKeyErrorOptions{OverrideSettings: UnknownKeyErrorSettings{Key: path}})
 		}
 		if m[key] == nil {
 			continue
@@ -75,7 +75,7 @@ func refuseFoldDuplicates(keys []string, at string) error {
 			fold := Fold(key)
 			for j := firstIndex; j < i; j++ {
 				if folded[j] == fold {
-					return &FoldCollisionError{At: formatObjectPath(at), First: keys[j], Second: key}
+					return newFoldCollisionError(formatObjectPath(at), keys[j], key)
 				}
 			}
 			folded[i] = fold
@@ -86,7 +86,7 @@ func refuseFoldDuplicates(keys []string, at string) error {
 	for _, key := range keys {
 		fold := Fold(key)
 		if prev, isDuplicate := seen[fold]; isDuplicate {
-			return &FoldCollisionError{At: formatObjectPath(at), First: prev, Second: key}
+			return newFoldCollisionError(formatObjectPath(at), prev, key)
 		}
 		seen[fold] = key
 	}

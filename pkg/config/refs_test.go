@@ -51,7 +51,7 @@ func TestReadTreeUnknownFormatIsRefused(t *testing.T) {
 		t.Fatalf("err = %v, want ErrUnsupportedFormat", err)
 	}
 	var fe *FileError
-	if !errors.As(err, &fe) || fe.Path != path {
+	if !errors.As(err, &fe) || fe.Path() != path {
 		t.Fatalf("err = %v, want a *FileError naming %s", err, path)
 	}
 	if want := "cannot read " + path; !strings.Contains(err.Error(), want) {
@@ -553,7 +553,7 @@ func TestRefNestingIsCapped(t *testing.T) {
 		t.Errorf("err = %q, want it to contain %q", err, want)
 	}
 	var chain *RefChainError
-	if !errors.As(err, &chain) || len(chain.Chain) != DefaultMaxRefDepth+2 {
+	if !errors.As(err, &chain) || len(chain.Chain()) != DefaultMaxRefDepth+2 || chain.Depth() != DefaultMaxRefDepth {
 		t.Fatalf("chain = %#v, want every hop named", chain)
 	}
 

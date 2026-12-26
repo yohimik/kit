@@ -44,7 +44,7 @@ func TestPrepareEditsRefusesANamedPipe(t *testing.T) {
 // runEditFIFOHelper is the child's half: it reports a wrong answer by exit
 // status, and a hang by never exiting.
 func runEditFIFOHelper(t *testing.T, path string) {
-	_, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}})
+	_, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}}})
 	if err == nil || !strings.Contains(err.Error(), "refusing to rewrite a non-regular file") {
 		fmt.Fprintf(os.Stderr, "PrepareEdits FIFO = %v\n", err)
 		os.Exit(1)
@@ -54,7 +54,7 @@ func runEditFIFOHelper(t *testing.T, path string) {
 func TestPreparedEditRefusesTargetReplacedByANamedPipe(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"tags":["old"]}`})
-	p, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}})
+	p, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestEndToEndABackupThatCannotBeWritten(t *testing.T) {
 	src := `{"tags": ["old"]}`
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: src})
 
-	p, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}})
+	p, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}}})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}

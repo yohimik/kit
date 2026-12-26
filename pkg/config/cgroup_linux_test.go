@@ -76,10 +76,10 @@ func TestEndToEndCgroupShell(t *testing.T) {
 			dir := t.TempDir()
 			shell := CgroupShell{
 				OverrideSettings: CgroupShellSettings{Parent: parent},
-				Dependencies:     CgroupShellDependencies{Shell: Shell{Env: []string{"STAGE=live", "PATH=" + os.Getenv("PATH")}}},
+				Dependencies:     CgroupShellDependencies{Shell: Shell{OverrideSettings: ShellSettings{Env: []string{"STAGE=live", "PATH=" + os.Getenv("PATH")}}}},
 			}
 			if tc.want != nil {
-				shell.Dependencies.Shell.Timeout = 500 * time.Millisecond
+				shell.Dependencies.Shell.OverrideSettings.Timeout = 500 * time.Millisecond
 			}
 			// A detached session must stay inside the evaluation's cgroup.
 			const start = `[ "$STAGE" = live ] || exit 3
@@ -126,7 +126,7 @@ func TestEndToEndCgroupShellReference(t *testing.T) {
 	if err != nil || tree.Root["stage"] != "live" {
 		t.Fatalf("read returned %v, %v", tree, err)
 	}
-	shell.Dependencies.Shell.Path = filepath.Join(dir, "missing-shell")
+	shell.Dependencies.Shell.OverrideSettings.Path = filepath.Join(dir, "missing-shell")
 	if ok, err := shell.Evaluate(t.Context(), "true", dir); ok || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing shell returned %t, %v", ok, err)
 	}
@@ -135,7 +135,7 @@ func TestEndToEndCgroupShellReference(t *testing.T) {
 func BenchmarkCgroupShellCondition(b *testing.B) {
 	shell := CgroupShell{
 		OverrideSettings: CgroupShellSettings{Parent: newTestCgroupParent(b)},
-		Dependencies:     CgroupShellDependencies{Shell: Shell{Env: []string{"STAGE=production"}}},
+		Dependencies:     CgroupShellDependencies{Shell: Shell{OverrideSettings: ShellSettings{Env: []string{"STAGE=production"}}}},
 	}
 	dir := b.TempDir()
 	ctx := b.Context()
@@ -340,7 +340,7 @@ func TestEndToEndCgroupCleanupBoundaries(t *testing.T) {
 func BenchmarkCgroupBackgroundJob(b *testing.B) {
 	shell := CgroupShell{
 		OverrideSettings: CgroupShellSettings{Parent: newTestCgroupParent(b)},
-		Dependencies:     CgroupShellDependencies{Shell: Shell{Env: []string{"STAGE=production"}}},
+		Dependencies:     CgroupShellDependencies{Shell: Shell{OverrideSettings: ShellSettings{Env: []string{"STAGE=production"}}}},
 	}
 	dir := b.TempDir()
 	ctx := b.Context()

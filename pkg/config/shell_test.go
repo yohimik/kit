@@ -27,7 +27,7 @@ func TestEndToEndShellStopsBackgroundJobs(t *testing.T) {
 	} {
 		shell := Shell{}
 		if tc.name == "timeout" {
-			shell.Timeout = 100 * time.Millisecond
+			shell.OverrideSettings.Timeout = 100 * time.Millisecond
 		}
 		ok, err := shell.Evaluate(t.Context(), "set -- "+tc.name+"; "+job+tc.finish, dir)
 		if ok != tc.match || (err != nil) != tc.wantError {

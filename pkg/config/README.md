@@ -30,7 +30,7 @@ clock and logger in `Dependencies`. The loader fills in missing defaults on its 
 Use `NewEnvBinding(EnvBindingOptions{...})`, `NewShell(ShellOptions{...})` and
 `NewCgroupShell(CgroupShellOptions{...})` to copy the supplied key or environment slices.
 An omitted environment inherits the process environment. An explicit empty slice stays empty.
-`NewTree(TreeOptions{Root: values, Files: files})` copies a parsed tree and its source list.
+`NewTree(TreeOptions{OverrideSettings: TreeSettings{Root: values, Files: files}})` copies a parsed tree and its source list.
 It preserves the distinction between omitted and explicitly empty inputs.
 Direct struct literals remain available for caller-owned inputs.
 
@@ -119,7 +119,7 @@ directories, even when it ultimately chooses a different configuration.
 ```go
 loader := config.NewLoader(config.Options{
     Dependencies: config.Dependencies{
-        Condition: config.Shell{Timeout: 2 * time.Second},
+        Condition: config.Shell{OverrideSettings: config.ShellSettings{Timeout: 2 * time.Second}},
     },
 })
 tree, err := loader.ReadTree(ctx, "app.yaml")
@@ -152,12 +152,16 @@ names a file or a nonempty list of files. Quote single-line scripts so YAML read
   `ErrRefTarget` and `ErrConditionsOff` and ends with `script conditions are turned off`.
   Without an evaluator the loader does not look inside the object. It refuses it as a bad target in
   list order, so an earlier object is reported before a later bad entry.
-- A refused value is a `*config.RefTargetError`. It carries the `RefKey`, a `Reason`
-  (`RefTargetInvalid`, `RefTargetEmptyList` or `RefTargetEntry`), the entry `Index` and an optional
-  cause in `Err`. Each file on the way is a `*config.KeyError` with the file and key, and each followed
-  reference is a `*config.RefError` with the `Target`. An empty referenced file is a `RefError` caused by
-  `ErrRefEmptyFile`. An application with its own wording rebuilds the chain from these values, as
-  the [condition tests](conditional_test.go) do.
+- A refused value is a `*config.RefTargetError`. Its `RefKey()`, `Reason()` (`RefTargetInvalid`,
+  `RefTargetEmptyList` or `RefTargetEntry`), `Index()` and `Cause()` describe the refusal. Each file on
+  the way is a `*config.KeyError` with `File()` and `Key()`, and each followed reference is a
+  `*config.RefError` with a `Target()`. An empty referenced file is a `RefError` caused by
+  `ErrRefEmptyFile`. An application with its own wording rebuilds the chain from these values with
+  `config.NewKeyError`, `config.NewRefError` and its own cause, as the [condition tests](conditional_test.go) do.
+- Every error type has a constructor that takes its options, such as
+  `config.NewFileError(config.FileErrorOptions{...})`, and methods for its values: `FileError.Path()`,
+  `RefChainError.Chain()` and `Depth()`, `UnknownKeyError.Key()`, `FoldCollisionError.At()`, `First()`
+  and `Second()`, `NoConfigError.Dir()` and `Names()`. `Unwrap` returns the cause or the matching sentinel.
 - Each test runs in a separate `sh -c` process in the directory of the file containing the reference.
   Only the exit status selects a branch. The loader discards stdout and stderr.
 - `Shell.Path` defaults to `sh` on PATH. On Windows, install a POSIX shell and supply its path if
@@ -184,7 +188,7 @@ delegated to the application. The ordinary `config.Shell` never checks or create
 shell := config.NewCgroupShell(config.CgroupShellOptions{
     OverrideSettings: config.CgroupShellSettings{Parent: "/sys/fs/cgroup/my-service/conditions"},
     Dependencies: config.CgroupShellDependencies{
-        Shell: config.Shell{Timeout: 2 * time.Second},
+        Shell: config.Shell{OverrideSettings: config.ShellSettings{Timeout: 2 * time.Second}},
     },
 })
 loader := config.NewLoader(config.Options{
@@ -413,7 +417,7 @@ Replacing a YAML value keeps its anchor and comments. An edit that would leave a
 Both writers keep the type of an empty value: an empty or nil list writes `[]`, an empty or nil map writes `{}`, and
 `nil` or a nil pointer writes `null`, which leaves the decoded field unchanged.
 
-`PrepareEdits(ctx, config.PrepareOptions{Path: file, Edits: edits})` lets callers preview whether
+`PrepareEdits(ctx, config.PrepareOptions{OverrideSettings: config.PrepareSettings{Path: file, Edits: edits}})` lets callers preview whether
 a batch can be rendered. Before writing the backup, `Commit`
 checks that the file still exists with the original contents and permissions. Serialize writers across the
 whole operation. Another writer can change the file between that check and the final rename.

@@ -64,18 +64,24 @@ func TestErrorsRenderTheirParts(t *testing.T) {
 		want    string
 		unwraps error
 	}{
-		{&FileError{Path: "a.json", Err: os.ErrNotExist},
+		{newFileError("a.json", os.ErrNotExist),
 			"cannot read a.json: file does not exist", os.ErrNotExist},
-		{&KeyError{File: "a.json", Key: "env", Err: ErrRefTarget},
+		{newKeyError("a.json", "env", ErrRefTarget),
 			"a.json: env: $ref must name another config file, a list of files or a script condition", ErrRefTarget},
-		{&RefChainError{Err: ErrRefCycle, Chain: []string{"a (k)", "a"}},
+		{NewRefChainError(RefChainErrorOptions{
+			OverrideSettings: RefChainErrorSettings{Chain: []string{"a (k)", "a"}},
+			Dependencies:     RefChainErrorDependencies{Cause: ErrRefCycle},
+		}),
 			"$ref cycle: a (k) -> a; a file cannot reference itself, directly or through another", ErrRefCycle},
-		{&RefChainError{Err: ErrRefDepth, Chain: []string{"a (k)", "b"}, Depth: 32},
+		{NewRefChainError(RefChainErrorOptions{
+			OverrideSettings: RefChainErrorSettings{Chain: []string{"a (k)", "b"}, Depth: 32},
+			Dependencies:     RefChainErrorDependencies{Cause: ErrRefDepth},
+		}),
 			"$ref nesting is more than 32 files deep: a (k) -> b", ErrRefDepth},
-		{&UnknownKeyError{Key: "a.b"}, `unknown key "a.b"`, ErrUnknownKey},
-		{&FoldCollisionError{At: "env", First: "A", Second: "a"},
+		{NewUnknownKeyError(UnknownKeyErrorOptions{OverrideSettings: UnknownKeyErrorSettings{Key: "a.b"}}), `unknown key "a.b"`, ErrUnknownKey},
+		{newFoldCollisionError("env", "A", "a"),
 			`env: keys "A" and "a" collide case-insensitively`, ErrFoldCollision},
-		{&NoConfigError{Dir: "/repo", Names: []string{"app.json", "app.yaml"}},
+		{NewNoConfigError(NoConfigErrorOptions{OverrideSettings: NoConfigErrorSettings{Dir: "/repo", Names: []string{"app.json", "app.yaml"}}}),
 			"no config file found in /repo or any parent directory (tried app.json, app.yaml)", ErrNoConfig},
 		{Wants("flow.build", "a list of names"), "flow.build: wants a list of names", nil},
 	} {

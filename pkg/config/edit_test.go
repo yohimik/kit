@@ -271,7 +271,7 @@ func TestApplyEditsThatChangeNothingWriteNothing(t *testing.T) {
 	}
 
 	// No edits at all is the same answer, without even reading the file.
-	p, err := PrepareEdits(t.Context(), PrepareOptions{Path: filepath.Join(t.TempDir(), "absent.json")})
+	p, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: filepath.Join(t.TempDir(), "absent.json")}})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestPrepareEditsRendersWithoutWriting(t *testing.T) {
 	src := `{"tags": ["old"]}`
 	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: src})
 
-	p, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}})
+	p, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}}})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestPreparedEditRefusesTargetReplacedBySymlink(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"tags":["old"]}`})
 	target := writeFile(t, fileFixture{dir: dir, name: "other.json", body: `{"tags":["kept"]}`})
-	p, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}})
+	p, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestPrepareEditsRefusesASymbolicLink(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	_, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}})
+	_, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}}})
 	if err == nil || !strings.Contains(err.Error(), "refusing to rewrite a symbolic link") {
 		t.Fatalf("prepare = %v, want a symlink refusal", err)
 	}
@@ -349,7 +349,7 @@ func TestPrepareEditsRefusesADirectory(t *testing.T) {
 	if err := os.Mkdir(path, fixtureDirectoryMode); err != nil {
 		t.Fatal(err)
 	}
-	_, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}})
+	_, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}}})
 	if err == nil || !strings.Contains(err.Error(), path+": refusing to rewrite a non-regular file") {
 		t.Fatalf("prepare = %v, want a non-regular refusal", err)
 	}
@@ -359,7 +359,7 @@ func TestPrepareEditsRefusesAFileLargerThanTheCap(t *testing.T) {
 	dir := t.TempDir()
 	body := `{"tags":["old"],"pad":"` + strings.Repeat("x", maxEditBytes) + `"}`
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: body})
-	_, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}})
+	_, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}}})
 	if err == nil || !strings.Contains(err.Error(), "refusing to rewrite a file larger than") {
 		t.Fatalf("prepare = %v, want a size refusal", err)
 	}
@@ -378,7 +378,7 @@ func (v replacingYAMLValue) MarshalYAML() (any, error) {
 
 func TestPrepareEditsRefusesATargetReplacedWhileItRenders(t *testing.T) {
 	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.yaml", body: "name: app\n"})
-	_, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"name"}, Value: replacingYAMLValue{path: path}}}})
+	_, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"name"}, Value: replacingYAMLValue{path: path}}}}})
 	if err == nil || !strings.Contains(err.Error(), "refusing to rewrite a non-regular file") {
 		t.Fatalf("prepare = %v, want a non-regular refusal", err)
 	}
@@ -387,7 +387,7 @@ func TestPrepareEditsRefusesATargetReplacedWhileItRenders(t *testing.T) {
 func TestPreparedEditRefusesTargetReplacedByADirectory(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"tags":["old"]}`})
-	p, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}})
+	p, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"new"}}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestCommitKeepsTheFilesPermissions(t *testing.T) {
 }
 
 func TestPrepareEditsOnAnAbsentFile(t *testing.T) {
-	_, err := PrepareEdits(t.Context(), PrepareOptions{Path: filepath.Join(t.TempDir(), "absent.json"), Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"x"}}}})
+	_, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: filepath.Join(t.TempDir(), "absent.json"), Edits: []Edit{{KeyPath: []string{"tags"}, Value: []string{"x"}}}}})
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("err = %v", err)
 	}
@@ -953,7 +953,7 @@ func TestEndToEndAmbiguousReferenceOwner(t *testing.T) {
 
 func TestEndToEndOversizedEditResult(t *testing.T) {
 	path := writeFile(t, fileFixture{dir: t.TempDir(), name: "app.json", body: "{}"})
-	_, err := PrepareEdits(t.Context(), PrepareOptions{Path: path, Edits: []Edit{{KeyPath: []string{"text"}, Value: strings.Repeat("x", maxEditBytes)}}})
+	_, err := PrepareEdits(t.Context(), PrepareOptions{OverrideSettings: PrepareSettings{Path: path, Edits: []Edit{{KeyPath: []string{"text"}, Value: strings.Repeat("x", maxEditBytes)}}}})
 	if err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Fatalf("prepared an uneditable result: %v", err)
 	}

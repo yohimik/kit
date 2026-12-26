@@ -14,17 +14,17 @@ func TestEndToEndOptionSnapshots(t *testing.T) {
 		OverrideSettings: config.EnvBindingSettings{Keys: keys, Prefix: "API_"},
 		Dependencies:     config.EnvBindingDependencies{Environ: env},
 	})
-	shell := config.NewShell(config.ShellOptions{Env: env})
+	shell := config.NewShell(config.ShellOptions{OverrideSettings: config.ShellSettings{Env: env}})
 	isolated := config.NewCgroupShell(config.CgroupShellOptions{Dependencies: config.CgroupShellDependencies{Shell: shell}})
 	keys[0], env[0] = "changed", "API_PORT=0"
-	if shell.Env[0] != "API_PORT=8080" {
+	if shell.OverrideSettings.Env[0] != "API_PORT=8080" {
 		t.Fatal("shell kept the caller's environment slice")
 	}
-	shell.Env[0] = "API_PORT=1"
-	if isolated.Dependencies.Shell.Env[0] != "API_PORT=8080" {
+	shell.OverrideSettings.Env[0] = "API_PORT=1"
+	if isolated.Dependencies.Shell.OverrideSettings.Env[0] != "API_PORT=8080" {
 		t.Fatal("isolated shell shares its environment")
 	}
-	if config.NewShell(config.ShellOptions{}).Env != nil || config.NewShell(config.ShellOptions{Env: []string{}}).Env == nil {
+	if config.NewShell(config.ShellOptions{}).OverrideSettings.Env != nil || config.NewShell(config.ShellOptions{OverrideSettings: config.ShellSettings{Env: []string{}}}).OverrideSettings.Env == nil {
 		t.Fatal("lost the difference between inherited and empty environments")
 	}
 	values, _, err := config.NewLoader(config.Options{}).ReadSettings(t.Context(), "", config.Sources{Environment: binding})
@@ -33,7 +33,7 @@ func TestEndToEndOptionSnapshots(t *testing.T) {
 	}
 
 	files := []string{"app.json"}
-	tree := config.NewTree(config.TreeOptions{Root: map[string]any{"server": values}, Files: files})
+	tree := config.NewTree(config.TreeOptions{OverrideSettings: config.TreeSettings{Root: map[string]any{"server": values}, Files: files}})
 	files[0], values["port"] = "changed", "0"
 	if tree.Files[0] != "app.json" || tree.Root["server"].(map[string]any)["port"] != "8080" {
 		t.Fatalf("tree shares input: %+v", tree)
@@ -42,7 +42,7 @@ func TestEndToEndOptionSnapshots(t *testing.T) {
 
 func TestEndToEndEmptyTreeOptions(t *testing.T) {
 	omitted := config.NewTree(config.TreeOptions{})
-	empty := config.NewTree(config.TreeOptions{Root: map[string]any{}, Files: []string{}})
+	empty := config.NewTree(config.TreeOptions{OverrideSettings: config.TreeSettings{Root: map[string]any{}, Files: []string{}}})
 	if omitted.Root != nil || omitted.Files != nil || empty.Root == nil || empty.Files == nil {
 		t.Fatalf("omitted %#v, explicit empty %#v", omitted, empty)
 	}

@@ -62,7 +62,7 @@ logLevel: info
 		if tc.isSet {
 			env = append(env, "KIT_STAGE="+tc.value)
 		}
-		var loader Loaderx = NewLoader(Options{Dependencies: Dependencies{Condition: Shell{Env: env}}})
+		var loader Loaderx = NewLoader(Options{Dependencies: Dependencies{Condition: Shell{OverrideSettings: ShellSettings{Env: env}}}})
 		tree, err := loader.ReadTree(t.Context(), path)
 		if err != nil {
 			t.Fatal(err)
@@ -146,7 +146,7 @@ func TestEndToEndInvalidConditionalRefs(t *testing.T) {
 		path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"app":{"$ref":` + raw + `}}`})
 		_, err := loader.ReadTree(t.Context(), path)
 		var key *KeyError
-		if !errors.Is(err, ErrRefTarget) || !errors.As(err, &key) || key.Key != "app" || strings.Contains(err.Error(), "secret") {
+		if !errors.Is(err, ErrRefTarget) || !errors.As(err, &key) || key.Key() != "app" || strings.Contains(err.Error(), "secret") {
 			t.Fatalf("invalid selector %s produced %v", raw, err)
 		}
 	}
@@ -208,8 +208,8 @@ func TestEndToEndShellErrors(t *testing.T) {
 	}{
 		{"echo secret >&2; exit 2", Shell{}, ErrRefTarget},
 		{"if secret", Shell{}, ErrRefTarget},
-		{"secret", Shell{Path: filepath.Join(dir, "missing-shell")}, ErrRefTarget},
-		{"while :; do :; done", Shell{Timeout: 50 * time.Millisecond}, context.DeadlineExceeded},
+		{"secret", Shell{OverrideSettings: ShellSettings{Path: filepath.Join(dir, "missing-shell")}}, ErrRefTarget},
+		{"while :; do :; done", Shell{OverrideSettings: ShellSettings{Timeout: 50 * time.Millisecond}}, context.DeadlineExceeded},
 	} {
 		path := writeFile(t, fileFixture{dir: dir, name: "root.json", body: `{"$ref":{"if":"` + tc.script + `","then":"fallback.json","else":"fallback.json"}}`})
 		l := NewLoader(Options{Dependencies: Dependencies{Condition: tc.shell}})
@@ -456,9 +456,15 @@ func TestEndToEndConditionCleanupErrorOnCancel(t *testing.T) {
 func rewordRefTargets(err error) error {
 	switch failure := err.(type) {
 	case *KeyError:
-		return &KeyError{File: failure.File, Key: failure.Key, Err: rewordRefTargets(failure.Err)}
+		return NewKeyError(KeyErrorOptions{
+			OverrideSettings: KeyErrorSettings{File: failure.File(), Key: failure.Key()},
+			Dependencies:     KeyErrorDependencies{Cause: rewordRefTargets(failure.Unwrap())},
+		})
 	case *RefError:
-		return &RefError{Target: failure.Target, Err: rewordRefTargets(failure.Err)}
+		return NewRefError(RefErrorOptions{
+			OverrideSettings: RefErrorSettings{Target: failure.Target()},
+			Dependencies:     RefErrorDependencies{Cause: rewordRefTargets(failure.Unwrap())},
+		})
 	case *RefTargetError:
 		return ownRefWording(failure)
 	default:
@@ -467,13 +473,13 @@ func rewordRefTargets(err error) error {
 }
 
 func ownRefWording(failure *RefTargetError) error {
-	switch failure.Reason {
+	switch failure.Reason() {
 	case RefTargetEmptyList:
-		return fmt.Errorf("%s names no files: the list must hold at least one path", failure.RefKey)
+		return fmt.Errorf("%s names no files: the list must hold at least one path", failure.RefKey())
 	case RefTargetEntry:
-		return fmt.Errorf("%s[%d] must name another config file", failure.RefKey, failure.Index)
+		return fmt.Errorf("%s[%d] must name another config file", failure.RefKey(), failure.Index())
 	default:
-		return fmt.Errorf("%s must name another config file, or a list of them", failure.RefKey)
+		return fmt.Errorf("%s must name another config file, or a list of them", failure.RefKey())
 	}
 }
 
@@ -523,32 +529,33 @@ func TestRefTargetErrorCarriesTheReason(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, fileFixture{dir: dir, name: "env.yaml", body: "MiXed: v\n"})
 	writeFile(t, fileFixture{dir: dir, name: "empty.yaml", body: ""})
+	const wording = "$ref must name another config file, a list of files or a script condition"
 	for _, tc := range []struct {
 		name, ref string
-		want      RefTargetError
+		reason    RefTargetReason
+		index     int
+		cause     error
 		text      string
 	}{
-		{"plain", `7`, RefTargetError{RefKey: "$ref", Reason: RefTargetInvalid, Index: -1},
-			"$ref must name another config file, a list of files or a script condition"},
-		{"empty list", `[]`, RefTargetError{RefKey: "$ref", Reason: RefTargetEmptyList, Index: -1},
-			"$ref must name another config file, a list of files or a script condition ($ref list must hold at least one path)"},
-		{"entry", `["./env.yaml",7]`, RefTargetError{RefKey: "$ref", Reason: RefTargetEntry, Index: 1},
-			"$ref must name another config file, a list of files or a script condition (invalid entry $ref[1])"},
-		{"condition", `{"if":"true","then":"./env.yaml"}`,
-			RefTargetError{RefKey: "$ref", Reason: RefTargetInvalid, Index: -1, Err: ErrConditionsOff},
-			"$ref must name another config file, a list of files or a script condition: script conditions are turned off"},
-		{"listed condition", `["./env.yaml",{"oops":1}]`,
-			RefTargetError{RefKey: "$ref", Reason: RefTargetEntry, Index: 1, Err: ErrConditionsOff},
-			"$ref must name another config file, a list of files or a script condition (invalid entry $ref[1]): script conditions are turned off"},
+		{"plain", `7`, RefTargetInvalid, 0, nil, wording},
+		{"empty list", `[]`, RefTargetEmptyList, 0, nil, wording + " ($ref list must hold at least one path)"},
+		{"entry", `["./env.yaml",7]`, RefTargetEntry, 1, nil, wording + " (invalid entry $ref[1])"},
+		{"condition", `{"if":"true","then":"./env.yaml"}`, RefTargetInvalid, 0, ErrConditionsOff,
+			wording + ": script conditions are turned off"},
+		{"listed condition", `["./env.yaml",{"oops":1}]`, RefTargetEntry, 1, ErrConditionsOff,
+			wording + " (invalid entry $ref[1]): script conditions are turned off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"env":{"$ref":` + tc.ref + `}}`})
 			_, err := NewLoader(Options{}).ReadTree(t.Context(), path)
 			var refusal *RefTargetError
-			if !errors.As(err, &refusal) || *refusal != tc.want || refusal.Error() != tc.text {
-				t.Fatalf("refusal = %+v from %v, want %+v", refusal, err, tc.want)
+			if !errors.As(err, &refusal) || refusal.Error() != tc.text {
+				t.Fatalf("refusal = %v from %v, want %q", refusal, err, tc.text)
 			}
-			if !errors.Is(err, ErrRefTarget) || errors.Is(err, ErrConditionsOff) != (tc.want.Err != nil) {
+			if refusal.RefKey() != "$ref" || refusal.Reason() != tc.reason || refusal.Index() != tc.index || refusal.Cause() != tc.cause {
+				t.Fatalf("refusal holds %q, %v, %d, %v", refusal.RefKey(), refusal.Reason(), refusal.Index(), refusal.Cause())
+			}
+			if !errors.Is(err, ErrRefTarget) || errors.Is(err, ErrConditionsOff) != (tc.cause != nil) {
 				t.Fatalf("err = %v matches the wrong sentinels", err)
 			}
 		})
@@ -557,7 +564,7 @@ func TestRefTargetErrorCarriesTheReason(t *testing.T) {
 	path := writeFile(t, fileFixture{dir: dir, name: "app.json", body: `{"env":{"$ref":"./empty.yaml"}}`})
 	_, err := NewLoader(Options{}).ReadTree(t.Context(), path)
 	var frame *RefError
-	if !errors.As(err, &frame) || frame.Target != "./empty.yaml" || !errors.Is(err, ErrRefEmptyFile) {
+	if !errors.As(err, &frame) || frame.Target() != "./empty.yaml" || !errors.Is(err, ErrRefEmptyFile) {
 		t.Fatalf("err = %v, want a RefError for ./empty.yaml caused by ErrRefEmptyFile", err)
 	}
 }

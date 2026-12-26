@@ -17,7 +17,7 @@ type ShellOptions Shell
 
 // NewShell copies the supplied environment. Nil still inherits the process environment.
 func NewShell(opts ShellOptions) Shell {
-	opts.Env = slices.Clone(opts.Env)
+	opts.OverrideSettings.Env = slices.Clone(opts.OverrideSettings.Env)
 	return Shell(opts)
 }
 
@@ -31,12 +31,21 @@ func NewCgroupShell(opts CgroupShellOptions) CgroupShell {
 }
 
 // TreeOptions supplies parsed settings and their source files.
-type TreeOptions Tree
+type TreeOptions struct {
+	OverrideSettings TreeSettings
+}
+
+// TreeSettings holds the parsed values and the files they came from.
+type TreeSettings struct {
+	Root  map[string]any
+	Files []string
+}
 
 // NewTree takes an independent copy of the parsed tree and file list.
 func NewTree(opts TreeOptions) *Tree {
-	if opts.Root != nil {
-		opts.Root = cloneMap(opts.Root)
+	settings := opts.OverrideSettings
+	if settings.Root != nil {
+		settings.Root = cloneMap(settings.Root)
 	}
-	return &Tree{Root: opts.Root, Files: slices.Clone(opts.Files)}
+	return &Tree{Root: settings.Root, Files: slices.Clone(settings.Files)}
 }

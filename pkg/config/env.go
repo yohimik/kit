@@ -62,7 +62,7 @@ func ValidateEnv(label string, env map[string]string, reserved ...string) error 
 			}
 		}
 		if prev, isDuplicate := seen[lower]; isDuplicate {
-			return &FoldCollisionError{At: label, First: prev, Second: key}
+			return newFoldCollisionError(label, prev, key)
 		}
 		seen[lower] = key
 	}

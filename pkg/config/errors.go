@@ -32,7 +32,6 @@ const (
 	emptyRefListErrorFormat       = "%s (%s list must hold at least one path)"
 	refEntryErrorFormat           = "%s (invalid entry %s[%d])"
 	emptyRefFileErrorMessage      = "the file is empty, so the key would have no value"
-	noRefEntryIndex               = -1
 )
 
 // The sentinels every error of this package can be matched against.
@@ -80,26 +79,75 @@ var (
 
 // FileError identifies the file that could not be loaded.
 type FileError struct {
-	Path string
-	Err  error
+	opts FileErrorOptions
 }
 
-func (e *FileError) Error() string {
-	return fileReadErrorPrefix + e.Path + errorSeparator + e.Err.Error()
+// FileErrorOptions separates the file from the error behind it.
+type FileErrorOptions struct {
+	OverrideSettings FileErrorSettings
+	Dependencies     FileErrorDependencies
 }
-func (e *FileError) Unwrap() error { return e.Err }
+
+// FileErrorSettings names the file.
+type FileErrorSettings struct {
+	Path string
+}
+
+// FileErrorDependencies holds the caller-owned cause. It must not be nil.
+type FileErrorDependencies struct {
+	Cause error
+}
+
+// NewFileError retains the cause without copying it.
+func NewFileError(opts FileErrorOptions) *FileError { return &FileError{opts: opts} }
+
+// Path returns the file that could not be loaded.
+func (e *FileError) Path() string { return e.opts.OverrideSettings.Path }
+
+func (e *FileError) Error() string {
+	return fileReadErrorPrefix + e.Path() + errorSeparator + e.opts.Dependencies.Cause.Error()
+}
+
+// Unwrap returns the cause.
+func (e *FileError) Unwrap() error { return e.opts.Dependencies.Cause }
 
 // KeyError identifies the file and key responsible for an error.
 type KeyError struct {
-	File string
-	Key  string
-	Err  error
+	opts KeyErrorOptions
 }
 
-func (e *KeyError) Error() string {
-	return e.File + errorSeparator + e.Key + errorSeparator + e.Err.Error()
+// KeyErrorOptions separates the location from the error behind it.
+type KeyErrorOptions struct {
+	OverrideSettings KeyErrorSettings
+	Dependencies     KeyErrorDependencies
 }
-func (e *KeyError) Unwrap() error { return e.Err }
+
+// KeyErrorSettings names the file and the key within it.
+type KeyErrorSettings struct {
+	File string
+	Key  string
+}
+
+// KeyErrorDependencies holds the caller-owned cause. It must not be nil.
+type KeyErrorDependencies struct {
+	Cause error
+}
+
+// NewKeyError retains the cause without copying it.
+func NewKeyError(opts KeyErrorOptions) *KeyError { return &KeyError{opts: opts} }
+
+// File returns the file that holds the key.
+func (e *KeyError) File() string { return e.opts.OverrideSettings.File }
+
+// Key returns the key path within the file.
+func (e *KeyError) Key() string { return e.opts.OverrideSettings.Key }
+
+func (e *KeyError) Error() string {
+	return e.File() + errorSeparator + e.Key() + errorSeparator + e.opts.Dependencies.Cause.Error()
+}
+
+// Unwrap returns the cause.
+func (e *KeyError) Unwrap() error { return e.opts.Dependencies.Cause }
 
 // RefTargetReason says what is wrong with the value of a reference key.
 type RefTargetReason uint8
@@ -114,31 +162,63 @@ const (
 )
 
 // RefTargetError reports a refused reference value as data, so an application
-// can word the refusal itself. It matches ErrRefTarget.
+// can word the refusal itself. It matches ErrRefTarget and its cause.
 type RefTargetError struct {
+	opts RefTargetErrorOptions
+}
+
+// RefTargetErrorOptions separates what was refused from the error behind it.
+type RefTargetErrorOptions struct {
+	OverrideSettings RefTargetErrorSettings
+	Dependencies     RefTargetErrorDependencies
+}
+
+// RefTargetErrorSettings describes the refused value.
+type RefTargetErrorSettings struct {
 	// RefKey is the reference key, "$ref" by default.
 	RefKey string
 	Reason RefTargetReason
-	// Index is the position of the first refused entry for RefTargetEntry and -1 otherwise.
+	// Index is the position of the refused entry. Only RefTargetEntry reads it.
 	Index int
-	// Err adds a cause such as ErrConditionsOff. It is nil for a plain refusal.
-	Err error
 }
+
+// RefTargetErrorDependencies holds the caller-owned cause.
+type RefTargetErrorDependencies struct {
+	// Cause adds an error such as ErrConditionsOff. Nil is a plain refusal.
+	Cause error
+}
+
+// NewRefTargetError retains the cause without copying it.
+func NewRefTargetError(opts RefTargetErrorOptions) *RefTargetError {
+	return &RefTargetError{opts: opts}
+}
+
+// RefKey returns the reference key that held the value.
+func (e *RefTargetError) RefKey() string { return e.opts.OverrideSettings.RefKey }
+
+// Reason says what is wrong with the value.
+func (e *RefTargetError) Reason() RefTargetReason { return e.opts.OverrideSettings.Reason }
+
+// Index returns the position of the refused entry of a RefTargetEntry refusal.
+func (e *RefTargetError) Index() int { return e.opts.OverrideSettings.Index }
+
+// Cause returns the added error, or nil for a plain refusal.
+func (e *RefTargetError) Cause() error { return e.opts.Dependencies.Cause }
 
 func (e *RefTargetError) Error() string {
 	text := e.describe()
-	if e.Err == nil {
+	if e.Cause() == nil {
 		return text
 	}
-	return text + errorSeparator + e.Err.Error()
+	return text + errorSeparator + e.Cause().Error()
 }
 
 func (e *RefTargetError) describe() string {
-	switch e.Reason {
+	switch e.Reason() {
 	case RefTargetEmptyList:
-		return fmt.Sprintf(emptyRefListErrorFormat, refTargetErrorMessage, e.RefKey)
+		return fmt.Sprintf(emptyRefListErrorFormat, refTargetErrorMessage, e.RefKey())
 	case RefTargetEntry:
-		return fmt.Sprintf(refEntryErrorFormat, refTargetErrorMessage, e.RefKey, e.Index)
+		return fmt.Sprintf(refEntryErrorFormat, refTargetErrorMessage, e.RefKey(), e.Index())
 	default:
 		return refTargetErrorMessage
 	}
@@ -146,30 +226,65 @@ func (e *RefTargetError) describe() string {
 
 // Unwrap lets errors.Is match ErrRefTarget and the added cause.
 func (e *RefTargetError) Unwrap() []error {
-	if e.Err == nil {
+	if e.Cause() == nil {
 		return []error{ErrRefTarget}
 	}
-	return []error{ErrRefTarget, e.Err}
+	return []error{ErrRefTarget, e.Cause()}
 }
 
 // RefError names the reference whose file could not be used. A KeyError
 // around it names the file and key that hold the reference.
 type RefError struct {
-	// Target is the path as the configuration file spells it.
-	Target string
-	Err    error
+	opts RefErrorOptions
 }
 
-func (e *RefError) Error() string { return fmt.Sprintf(refErrorFormat, e.Target, e.Err.Error()) }
-func (e *RefError) Unwrap() error { return e.Err }
+// RefErrorOptions separates the reference from the error behind it.
+type RefErrorOptions struct {
+	OverrideSettings RefErrorSettings
+	Dependencies     RefErrorDependencies
+}
+
+// RefErrorSettings names the reference.
+type RefErrorSettings struct {
+	// Target is the path as the configuration file spells it.
+	Target string
+}
+
+// RefErrorDependencies holds the caller-owned cause.
+type RefErrorDependencies struct {
+	// Cause says why the file could not be used. It must not be nil.
+	Cause error
+}
+
+// NewRefError retains the cause without copying it.
+func NewRefError(opts RefErrorOptions) *RefError { return &RefError{opts: opts} }
+
+// Target returns the path as the configuration file spells it.
+func (e *RefError) Target() string { return e.opts.OverrideSettings.Target }
+
+func (e *RefError) Error() string {
+	return fmt.Sprintf(refErrorFormat, e.Target(), e.opts.Dependencies.Cause.Error())
+}
+
+// Unwrap returns the cause.
+func (e *RefError) Unwrap() error { return e.opts.Dependencies.Cause }
 
 // ErrRefEmptyFile is the cause of a RefError whose file holds no value.
 var ErrRefEmptyFile = errors.New(emptyRefFileErrorMessage)
 
 // RefChainError describes a reference cycle or depth violation.
 type RefChainError struct {
-	// Err is ErrRefCycle or ErrRefDepth.
-	Err error
+	opts RefChainErrorOptions
+}
+
+// RefChainErrorOptions separates the chain from the kind of violation.
+type RefChainErrorOptions struct {
+	OverrideSettings RefChainErrorSettings
+	Dependencies     RefChainErrorDependencies
+}
+
+// RefChainErrorSettings describes the chain.
+type RefChainErrorSettings struct {
 	// Chain is the files being read, each labelled with the key that carried
 	// the reference out of it, ending on the file that closed the chain.
 	Chain []string
@@ -177,51 +292,153 @@ type RefChainError struct {
 	Depth int
 }
 
+// RefChainErrorDependencies holds the kind of violation.
+type RefChainErrorDependencies struct {
+	// Cause is ErrRefCycle or ErrRefDepth.
+	Cause error
+}
+
+// NewRefChainError retains the chain without copying it.
+func NewRefChainError(opts RefChainErrorOptions) *RefChainError { return &RefChainError{opts: opts} }
+
+// Chain returns the files being read, ending on the file that closed the chain.
+// Treat it as read-only.
+func (e *RefChainError) Chain() []string { return e.opts.OverrideSettings.Chain }
+
+// Depth returns the cap a chain too deep exceeded.
+func (e *RefChainError) Depth() int { return e.opts.OverrideSettings.Depth }
+
 func (e *RefChainError) Error() string {
-	text := strings.Join(e.Chain, chainSeparator)
-	if errors.Is(e.Err, ErrRefDepth) {
-		return fmt.Sprintf(refDepthErrorFormat, e.Depth, text)
+	text := strings.Join(e.Chain(), chainSeparator)
+	if errors.Is(e.Unwrap(), ErrRefDepth) {
+		return fmt.Sprintf(refDepthErrorFormat, e.Depth(), text)
 	}
 	return fmt.Sprintf(refCycleErrorFormat, text)
 }
 
-func (e *RefChainError) Unwrap() error { return e.Err }
+// Unwrap returns ErrRefCycle or ErrRefDepth.
+func (e *RefChainError) Unwrap() error { return e.opts.Dependencies.Cause }
 
-// UnknownKeyError identifies a path without a registered setter.
+// UnknownKeyError identifies a path without a registered setter. It matches ErrUnknownKey.
 type UnknownKeyError struct {
+	opts UnknownKeyErrorOptions
+}
+
+// UnknownKeyErrorOptions names the unknown key.
+type UnknownKeyErrorOptions struct {
+	OverrideSettings UnknownKeyErrorSettings
+}
+
+// UnknownKeyErrorSettings holds the key path.
+type UnknownKeyErrorSettings struct {
 	Key string
 }
 
-func (e *UnknownKeyError) Error() string { return fmt.Sprintf(unknownKeyErrorFormat, e.Key) }
+// NewUnknownKeyError returns an error for the key path.
+func NewUnknownKeyError(opts UnknownKeyErrorOptions) *UnknownKeyError {
+	return &UnknownKeyError{opts: opts}
+}
+
+// Key returns the path without a registered setter.
+func (e *UnknownKeyError) Key() string { return e.opts.OverrideSettings.Key }
+
+func (e *UnknownKeyError) Error() string { return fmt.Sprintf(unknownKeyErrorFormat, e.Key()) }
+
+// Unwrap returns ErrUnknownKey.
 func (e *UnknownKeyError) Unwrap() error { return ErrUnknownKey }
 
-// FoldCollisionError names two keys that match case-insensitively.
+// FoldCollisionError names two keys that match case-insensitively. It matches ErrFoldCollision.
 type FoldCollisionError struct {
+	opts FoldCollisionErrorOptions
+}
+
+// FoldCollisionErrorOptions names the object and the two keys.
+type FoldCollisionErrorOptions struct {
+	OverrideSettings FoldCollisionErrorSettings
+}
+
+// FoldCollisionErrorSettings holds the object and both spellings.
+type FoldCollisionErrorSettings struct {
 	// At names the object: a key path, a document, or an env layer's label.
 	At string
 	// First and Second are the two spellings, in the order they were seen.
 	First, Second string
 }
 
-func (e *FoldCollisionError) Error() string {
-	return fmt.Sprintf(foldCollisionErrorFormat, e.At, e.First, e.Second)
+// NewFoldCollisionError returns an error for the two spellings.
+func NewFoldCollisionError(opts FoldCollisionErrorOptions) *FoldCollisionError {
+	return &FoldCollisionError{opts: opts}
 }
 
+// At returns the object that holds both keys.
+func (e *FoldCollisionError) At() string { return e.opts.OverrideSettings.At }
+
+// First returns the spelling seen first.
+func (e *FoldCollisionError) First() string { return e.opts.OverrideSettings.First }
+
+// Second returns the spelling seen second.
+func (e *FoldCollisionError) Second() string { return e.opts.OverrideSettings.Second }
+
+func (e *FoldCollisionError) Error() string {
+	return fmt.Sprintf(foldCollisionErrorFormat, e.At(), e.First(), e.Second())
+}
+
+// Unwrap returns ErrFoldCollision.
 func (e *FoldCollisionError) Unwrap() error { return ErrFoldCollision }
 
 // NoConfigError is the ascent's failure: the directory it started in, and the
-// names it looked for on the way up.
+// names it looked for on the way up. It matches ErrNoConfig.
 type NoConfigError struct {
+	opts NoConfigErrorOptions
+}
+
+// NoConfigErrorOptions names where the search started and what it looked for.
+type NoConfigErrorOptions struct {
+	OverrideSettings NoConfigErrorSettings
+}
+
+// NoConfigErrorSettings holds the start directory and the file names.
+type NoConfigErrorSettings struct {
 	Dir   string
 	Names []string
 }
 
+// NewNoConfigError retains the names without copying them.
+func NewNoConfigError(opts NoConfigErrorOptions) *NoConfigError { return &NoConfigError{opts: opts} }
+
+// Dir returns the directory the search started in.
+func (e *NoConfigError) Dir() string { return e.opts.OverrideSettings.Dir }
+
+// Names returns the file names the search looked for. Treat it as read-only.
+func (e *NoConfigError) Names() []string { return e.opts.OverrideSettings.Names }
+
 func (e *NoConfigError) Error() string {
-	return fmt.Sprintf(noConfigErrorFormat,
-		e.Dir, strings.Join(e.Names, diagnosticListSeparator))
+	return fmt.Sprintf(noConfigErrorFormat, e.Dir(), strings.Join(e.Names(), diagnosticListSeparator))
 }
 
+// Unwrap returns ErrNoConfig.
 func (e *NoConfigError) Unwrap() error { return ErrNoConfig }
+
+// The loader builds these from positions it already holds.
+func newFileError(path string, cause error) *FileError {
+	return NewFileError(FileErrorOptions{
+		OverrideSettings: FileErrorSettings{Path: path},
+		Dependencies:     FileErrorDependencies{Cause: cause},
+	})
+}
+
+func newKeyError(file, key string, cause error) *KeyError {
+	return NewKeyError(KeyErrorOptions{
+		OverrideSettings: KeyErrorSettings{File: file, Key: key},
+		Dependencies:     KeyErrorDependencies{Cause: cause},
+	})
+}
+
+func newFoldCollisionError(at, first, second string) *FoldCollisionError {
+	return NewFoldCollisionError(FoldCollisionErrorOptions{
+		OverrideSettings: FoldCollisionErrorSettings{At: at, First: first, Second: second},
+	})
+}
 
 // Wants reports the type or shape required at a key path.
 func Wants(at, what string) error {

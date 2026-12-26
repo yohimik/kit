@@ -80,7 +80,7 @@ func TestValidateEnvCollisionIsTheSharedSentinel(t *testing.T) {
 		t.Fatalf("err = %v, want ErrFoldCollision", err)
 	}
 	var collision *FoldCollisionError
-	if !errors.As(err, &collision) || collision.At != `spaces["libs"].env` {
+	if !errors.As(err, &collision) || collision.At() != `spaces["libs"].env` {
 		t.Fatalf("err = %#v, want the layer's label carried", collision)
 	}
 }

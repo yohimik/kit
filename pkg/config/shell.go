@@ -20,6 +20,11 @@ const (
 // Shell runs trusted reference conditions in a POSIX shell. It inherits the
 // process environment unless Env is set. Keep Env immutable during use.
 type Shell struct {
+	OverrideSettings ShellSettings
+}
+
+// ShellSettings selects the interpreter, its environment and the time limit.
+type ShellSettings struct {
 	// Path defaults to sh on PATH.
 	Path string
 	// Env holds KEY=value pairs. An empty non-nil slice starts without inherited variables.
@@ -78,18 +83,18 @@ func (s Shell) Evaluate(ctx context.Context, script, dir string) (bool, error) {
 }
 
 func (s Shell) prepare(ctx context.Context, script, dir string) (context.Context, *exec.Cmd, context.CancelFunc) {
-	path := s.Path
+	path := s.OverrideSettings.Path
 	if path == emptyPath {
 		path = defaultShellPath
 	}
-	timeout := s.Timeout
+	timeout := s.OverrideSettings.Timeout
 	if timeout == defaultTimeout {
 		timeout = DefaultShellTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	cmd := exec.CommandContext(ctx, path, shellCommandFlag, script)
 	cmd.Dir = dir
-	cmd.Env = s.Env
+	cmd.Env = s.OverrideSettings.Env
 	return ctx, cmd, cancel
 }
 

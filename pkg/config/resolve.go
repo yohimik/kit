@@ -111,7 +111,7 @@ func (l *Loader) ResolveTree(ctx context.Context, dir string, r Resolver) (Resol
 	if fallback.Path != emptyPath {
 		return reportResolution(log, fallback), nil
 	}
-	return Resolution{}, &NoConfigError{Dir: dir, Names: r.Names}
+	return Resolution{}, NewNoConfigError(NoConfigErrorOptions{OverrideSettings: NoConfigErrorSettings{Dir: dir, Names: r.Names}})
 }
 
 func (l *Loader) resolveAt(ctx context.Context, dir string, resolver Resolver) (Resolution, error) {

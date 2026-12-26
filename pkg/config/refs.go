@@ -31,6 +31,8 @@ const (
 	scalarTypeLabel                  = "a single value"
 	documentRootErrorFormat          = "cannot read %s: the top level is not an object"
 	fallbackExtension                = ""
+	noRefEntryIndex                  = -1
+	firstRefEntryIndex               = 0
 )
 
 // Tree preserves original key spelling and lists source files in read order.
@@ -82,11 +84,11 @@ type refFrame struct {
 func (r *refResolver) readDocument(ctx context.Context, path string) (any, error) {
 	source, err := r.loader.readSource(ctx, r.log, path)
 	if err != nil {
-		return nil, &FileError{Path: path, Err: err}
+		return nil, newFileError(path, err)
 	}
 	doc, err := source.decode(ctx)
 	if err != nil {
-		return nil, &FileError{Path: path, Err: err}
+		return nil, newFileError(path, err)
 	}
 	r.files = append(r.files, path)
 	if r.loader.opts.Dependencies.Formats != nil {
@@ -177,7 +179,7 @@ func normalizeKeys(m map[any]any) map[string]any {
 func (r *refResolver) resolveObject(ctx context.Context, node map[string]any, file, label string) (any, error) {
 	targets, isRef, err := r.readRefTargets(ctx, node, file)
 	if err != nil {
-		return nil, &KeyError{File: file, Key: formatObjectPath(label), Err: err}
+		return nil, newKeyError(file, formatObjectPath(label), err)
 	}
 	if !isRef {
 		return r.resolveChildren(ctx, node, file, label)
@@ -193,8 +195,7 @@ func (r *refResolver) resolveObject(ctx context.Context, node map[string]any, fi
 	// fragment can be used as it is in one place and adjusted in another.
 	object, ok := base.(map[string]any)
 	if !ok {
-		return nil, &KeyError{File: file, Key: formatObjectPath(label),
-			Err: missingOverrideTargetError(targets, base)}
+		return nil, newKeyError(file, formatObjectPath(label), missingOverrideTargetError(targets, base))
 	}
 	for _, key := range SortedKeys(node) {
 		if key == r.loader.opts.OverrideSettings.RefKey {
@@ -248,7 +249,7 @@ func (r *refResolver) followAll(ctx context.Context, targets []string, file, lab
 		}
 		merged, err := mergeFragments(fragment{target: targets[firstIndex], value: base}, fragment{target: target, value: next})
 		if err != nil {
-			return nil, &KeyError{File: file, Key: formatObjectPath(label), Err: err}
+			return nil, newKeyError(file, formatObjectPath(label), err)
 		}
 		base = merged
 	}
@@ -319,10 +320,10 @@ func (r *refResolver) follow(ctx context.Context, target, file, label string) (a
 			// it unwinds through leave it as it is.
 			return nil, err
 		}
-		return nil, &KeyError{File: file, Key: formatObjectPath(label), Err: &RefError{Target: target, Err: err}}
+		return nil, newKeyError(file, formatObjectPath(label), newRefError(target, err))
 	}
 	if doc == nil {
-		return nil, &KeyError{File: file, Key: formatObjectPath(label), Err: &RefError{Target: target, Err: ErrRefEmptyFile}}
+		return nil, newKeyError(file, formatObjectPath(label), newRefError(target, ErrRefEmptyFile))
 	}
 	return doc, nil
 }
@@ -332,12 +333,11 @@ func (r *refResolver) pushReference(file, label, target string) error {
 	id := normalizePath(target)
 	for _, frame := range r.chain {
 		if frame.id == id {
-			return &RefChainError{Err: ErrRefCycle, Chain: r.formatChain(target)}
+			return r.newChainError(ErrRefCycle, target)
 		}
 	}
 	if len(r.chain) > r.loader.opts.OverrideSettings.MaxRefDepth {
-		return &RefChainError{Err: ErrRefDepth, Chain: r.formatChain(target),
-			Depth: r.loader.opts.OverrideSettings.MaxRefDepth}
+		return r.newChainError(ErrRefDepth, target)
 	}
 	return nil
 }
@@ -359,7 +359,7 @@ func (r *refResolver) readRefTargets(ctx context.Context, node map[string]any, f
 	switch value := raw.(type) {
 	case string:
 		if strings.TrimSpace(value) == emptyPath {
-			return nil, referencePresent, r.refuseTarget(RefTargetInvalid, noRefEntryIndex, nil)
+			return nil, referencePresent, r.refuseTarget(RefTargetInvalid, firstRefEntryIndex, nil)
 		}
 		return []string{value}, referencePresent, nil
 	case map[string]any:
@@ -370,7 +370,7 @@ func (r *refResolver) readRefTargets(ctx context.Context, node map[string]any, f
 		return targets, referencePresent, err
 	case []any:
 		if len(value) == noEntries {
-			return nil, referencePresent, r.refuseTarget(RefTargetEmptyList, noRefEntryIndex, nil)
+			return nil, referencePresent, r.refuseTarget(RefTargetEmptyList, firstRefEntryIndex, nil)
 		}
 		// Check the whole list in order before running a command with side effects.
 		for i, item := range value {
@@ -396,12 +396,33 @@ func (r *refResolver) readRefTargets(ctx context.Context, node map[string]any, f
 		}
 		return targets, referencePresent, nil
 	default:
-		return nil, referencePresent, r.refuseTarget(RefTargetInvalid, noRefEntryIndex, nil)
+		return nil, referencePresent, r.refuseTarget(RefTargetInvalid, firstRefEntryIndex, nil)
 	}
 }
 
+func (r *refResolver) newChainError(cause error, target string) *RefChainError {
+	settings := RefChainErrorSettings{Chain: r.formatChain(target)}
+	if cause == ErrRefDepth {
+		settings.Depth = r.loader.opts.OverrideSettings.MaxRefDepth
+	}
+	return NewRefChainError(RefChainErrorOptions{
+		OverrideSettings: settings,
+		Dependencies:     RefChainErrorDependencies{Cause: cause},
+	})
+}
+
+func newRefError(target string, cause error) *RefError {
+	return NewRefError(RefErrorOptions{
+		OverrideSettings: RefErrorSettings{Target: target},
+		Dependencies:     RefErrorDependencies{Cause: cause},
+	})
+}
+
 func (r *refResolver) refuseTarget(reason RefTargetReason, index int, cause error) error {
-	return &RefTargetError{RefKey: r.loader.opts.OverrideSettings.RefKey, Reason: reason, Index: index, Err: cause}
+	return NewRefTargetError(RefTargetErrorOptions{
+		OverrideSettings: RefTargetErrorSettings{RefKey: r.loader.opts.OverrideSettings.RefKey, Reason: reason, Index: index},
+		Dependencies:     RefTargetErrorDependencies{Cause: cause},
+	})
 }
 
 // A loader without an evaluator refuses any object as a target, whatever it
@@ -411,7 +432,7 @@ func (r *refResolver) checkSelector(selector map[string]any, index int) error {
 		return validateCondition(selector)
 	}
 	if index == noRefEntryIndex {
-		return r.refuseTarget(RefTargetInvalid, index, ErrConditionsOff)
+		return r.refuseTarget(RefTargetInvalid, firstRefEntryIndex, ErrConditionsOff)
 	}
 	return r.refuseTarget(RefTargetEntry, index, ErrConditionsOff)
 }

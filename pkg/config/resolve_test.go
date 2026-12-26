@@ -171,7 +171,7 @@ func TestResolveFindsNothing(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNoConfig", err)
 	}
 	var none *NoConfigError
-	if !errors.As(err, &none) || none.Dir != sub {
+	if !errors.As(err, &none) || none.Dir() != sub {
 		t.Fatalf("err = %#v", none)
 	}
 	want := "no config file found in " + sub +
