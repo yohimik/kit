@@ -74,7 +74,7 @@ func TestEndToEndJSON(t *testing.T) {
 	var output bytes.Buffer
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	log := newLogger(t, logger.Options{
-		Dependencies: logger.Dependencies{Output: &output, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+		Dependencies: logger.Dependencies{Output: &output, Clock: clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: stamp}})},
 	})
 	log.Debug("ignored")
 	log.Info("done", logger.Str("item", "a\nb"), logger.Int("attempt", 0), logger.Bool("retry", false),
@@ -236,7 +236,7 @@ func TestEndToEndPretty(t *testing.T) {
 			tc.settings.Format = logger.FormatPretty
 			log := newLogger(t, logger.Options{
 				OverrideSettings: tc.settings,
-				Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+				Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: stamp}})},
 			})
 			log.With(logger.Str("worker", "api")).Warn("slow", logger.Int("tries", 2))
 			if got := out.String(); !strings.HasPrefix(got, tc.want) || strings.Count(got, "\n") != 1 {
@@ -249,7 +249,7 @@ func TestEndToEndPretty(t *testing.T) {
 func TestEndToEndTimeFormat(t *testing.T) {
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
 	var seconds bytes.Buffer
-	source := clock.NewMock(clock.MockOptions{Start: stamp})
+	source := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: stamp}})
 	plain := newLogger(t, logger.Options{Dependencies: logger.Dependencies{Output: &seconds, Clock: source}})
 	for _, format := range []logger.Format{logger.FormatJSON, logger.FormatText, logger.FormatPretty} {
 		var out bytes.Buffer
@@ -579,7 +579,7 @@ func TestEndToEndFieldsFirst(t *testing.T) {
 		var out bytes.Buffer
 		log := newLogger(t, logger.Options{
 			OverrideSettings: test.settings,
-			Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+			Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: stamp}})},
 		})
 		log.With(logger.Str("worker", "api")).Info("done", logger.Int("tries", 2))
 		if got := strings.TrimSpace(out.String()); got != test.want {
@@ -589,7 +589,7 @@ func TestEndToEndFieldsFirst(t *testing.T) {
 	var text bytes.Buffer
 	plain := newLogger(t, logger.Options{
 		OverrideSettings: logger.Settings{Format: logger.FormatText, AreFieldsFirst: true},
-		Dependencies:     logger.Dependencies{Output: &text, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+		Dependencies:     logger.Dependencies{Output: &text, Clock: clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: stamp}})},
 	})
 	plain.Info("done", logger.Int("tries", 2))
 	if !strings.HasSuffix(text.String(), "level=info message=done tries=2\n") {

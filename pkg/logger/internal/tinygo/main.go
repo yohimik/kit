@@ -25,7 +25,7 @@ func run() error {
 		var out bytes.Buffer
 		log, err := logger.New(logger.Options{
 			OverrideSettings: settings,
-			Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+			Dependencies:     logger.Dependencies{Output: &out, Clock: clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: stamp}})},
 		})
 		if err != nil {
 			return err

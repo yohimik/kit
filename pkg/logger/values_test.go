@@ -23,7 +23,7 @@ func writeEvent(t *testing.T, settings logger.Settings, message string, fields .
 		OverrideSettings: settings,
 		Dependencies: logger.Dependencies{
 			Output: &output,
-			Clock:  clock.NewMock(clock.MockOptions{Start: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)}),
+			Clock:  clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)}}),
 		},
 	})
 	log.Info(message, fields...)

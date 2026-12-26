@@ -22,7 +22,7 @@ var stamp = time.Unix(100, 0).UTC()
 
 func kitEvent(t testing.TB, out io.Writer) func() {
 	log, err := logger.New(logger.Options{
-		Dependencies: logger.Dependencies{Output: out, Clock: clock.NewMock(clock.MockOptions{Start: stamp})},
+		Dependencies: logger.Dependencies{Output: out, Clock: clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: stamp}})},
 	})
 	if err != nil {
 		t.Fatal(err)

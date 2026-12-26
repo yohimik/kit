@@ -232,7 +232,7 @@ func TestEndToEndBatchEventClock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out outputWrites
 		start := time.Unix(100, 0).UTC()
-		source := clock.NewMock(clock.MockOptions{Start: start})
+		source := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: start}})
 		log := newLogger(t, logger.Options{
 			OverrideSettings: logger.Settings{BatchSize: 4, FlushInterval: time.Second},
 			Dependencies:     logger.Dependencies{Output: &out, Clock: source},

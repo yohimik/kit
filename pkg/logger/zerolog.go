@@ -48,7 +48,7 @@ func (l eventLayout) appendMessage(event *zerolog.Event, message string) *zerolo
 
 func newEventEncoder(log zerolog.Logger, layout eventLayout) func(Record) {
 	return func(record Record) {
-		event := appendTime(log.Log().Str(levelKey, record.Level.String()), timeKey, record.Time, layout.stamp)
+		event := timeValue{key: timeKey, stamp: record.Time, layout: layout.stamp}.appendTo(log.Log().Str(levelKey, record.Level.String()))
 		layout.appendMessage(event, record.Message)
 		record.visitFields(func(field Field) { appendValue(event, field, layout.field) })
 		event.Send()
@@ -59,18 +59,24 @@ func newFieldsFirstEncoder(log zerolog.Logger, layout eventLayout) func(Record) 
 	return func(record Record) {
 		event := log.Log().Str(levelKey, record.Level.String())
 		record.visitFields(func(field Field) { appendValue(event, field, layout.field) })
-		layout.appendMessage(appendTime(event, timeKey, record.Time, layout.stamp), record.Message).Send()
+		layout.appendMessage(timeValue{key: timeKey, stamp: record.Time, layout: layout.stamp}.appendTo(event), record.Message).Send()
 	}
 }
 
 // Zerolog reads its time layout from a process-wide variable. Format a
 // configured layout here so loggers with different layouts can coexist.
-func appendTime(event *zerolog.Event, key string, stamp time.Time, layout string) *zerolog.Event {
-	if layout == defaultTimeFormat {
-		return event.Time(key, stamp)
+type timeValue struct {
+	key    string
+	stamp  time.Time
+	layout string
+}
+
+func (v timeValue) appendTo(event *zerolog.Event) *zerolog.Event {
+	if v.layout == defaultTimeFormat {
+		return event.Time(v.key, v.stamp)
 	}
 	var buffer [timeBufferBytes]byte
-	return event.Bytes(key, stamp.AppendFormat(buffer[:emptyTimeBytes], layout))
+	return event.Bytes(v.key, v.stamp.AppendFormat(buffer[:emptyTimeBytes], v.layout))
 }
 
 func appendValue(event *zerolog.Event, field Field, layout string) {
@@ -88,7 +94,7 @@ func appendValue(event *zerolog.Event, field Field, layout string) {
 	case bool:
 		event.Bool(field.Key, value)
 	case time.Time:
-		appendTime(event, field.Key, value, layout)
+		timeValue{key: field.Key, stamp: value, layout: layout}.appendTo(event)
 	case time.Duration:
 		event.Dur(field.Key, value)
 	case error:

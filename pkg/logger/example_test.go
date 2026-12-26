@@ -15,7 +15,7 @@ func ExampleNew() {
 		OverrideSettings: logger.Settings{Level: logger.LevelDebug},
 		Dependencies: logger.Dependencies{
 			Output: os.Stdout,
-			Clock:  clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0).UTC()}),
+			Clock:  clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Unix(0, 0).UTC()}}),
 		},
 	})
 	if err != nil {
