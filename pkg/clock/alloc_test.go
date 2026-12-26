@@ -13,12 +13,12 @@ import (
 const allocationRunCount = 1000
 
 func TestReadAllocations(t *testing.T) {
-	cache, err := clock.NewCached(t.Context(), clock.CachedOptions{Interval: time.Hour})
+	cache, err := clock.NewCached(t.Context(), clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Hour}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cache.Close()
-	for _, source := range []clock.Clockx{clock.System{}, cache, clock.NewMock(clock.MockOptions{Start: time.Now()})} {
+	for _, source := range []clock.Clockx{clock.System{}, cache, clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Now()}})} {
 		if got := testing.AllocsPerRun(allocationRunCount, func() { source.Now() }); got != 0 {
 			t.Errorf("%T.Now allocated %.2f times per read", source, got)
 		}
@@ -27,7 +27,7 @@ func TestReadAllocations(t *testing.T) {
 
 func TestCachedRefreshAllocations(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cache, err := clock.NewCached(t.Context(), clock.CachedOptions{Interval: time.Second})
+		cache, err := clock.NewCached(t.Context(), clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Second}})
 		if err != nil {
 			t.Fatal(err)
 		}

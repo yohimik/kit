@@ -29,7 +29,7 @@ func receive(t *testing.T, channel <-chan time.Time) (time.Time, bool) {
 
 func TestEndToEndMockTimers(t *testing.T) {
 	start := time.Date(2028, time.February, 28, 12, 0, 0, 0, time.UTC)
-	mock := clock.NewMock(clock.MockOptions{Start: start})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: start}})
 	timer := mock.NewTimer(time.Minute)
 	if mock.TimerCount() != 1 {
 		t.Fatalf("pending timers = %d", mock.TimerCount())
@@ -169,7 +169,7 @@ func TestEndToEndMockSleep(t *testing.T) {
 
 func TestEndToEndMockDeadline(t *testing.T) {
 	start := time.Date(2028, time.February, 28, 12, 0, 0, 0, time.UTC)
-	mock := clock.NewMock(clock.MockOptions{Start: start})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: start}})
 	ctx, cancel := mock.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	child, cancelChild := context.WithCancel(ctx)
@@ -205,7 +205,7 @@ func TestEndToEndMockDeadline(t *testing.T) {
 func TestEndToEndDeadlineCause(t *testing.T) {
 	slow := errors.New("the upstream took too long")
 	mock := clock.NewMock(clock.MockOptions{})
-	cache, err := clock.NewCached(t.Context(), clock.CachedOptions{Interval: time.Millisecond})
+	cache, err := clock.NewCached(t.Context(), clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Millisecond}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestEndToEndConcurrentMockTimers(t *testing.T) {
 func TestEndToEndSystemScheduler(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
-		cache, err := clock.NewCached(ctx, clock.CachedOptions{Interval: time.Second})
+		cache, err := clock.NewCached(ctx, clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Second}})
 		if err != nil {
 			t.Fatal(err)
 		}

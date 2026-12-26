@@ -13,7 +13,7 @@ import (
 )
 
 func run() error {
-	mock := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0)})
+	mock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Unix(100, 0)}})
 	var scheduler clock.Schedulerx = mock
 	timer := scheduler.NewTimer(time.Second)
 	ctx, cancel := scheduler.WithTimeout(context.Background(), time.Minute)
@@ -36,7 +36,7 @@ func run() error {
 	if err := system.Sleep(context.Background(), time.Millisecond); err != nil || system.Since(start) < time.Millisecond {
 		return fmt.Errorf("clock: system sleep returned %v after %v", err, system.Since(start))
 	}
-	cache, err := clock.NewCached(context.Background(), clock.CachedOptions{Interval: time.Millisecond})
+	cache, err := clock.NewCached(context.Background(), clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Millisecond}})
 	if err != nil || cache.Now().IsZero() {
 		return fmt.Errorf("clock: cached clock failed: %v", err)
 	}

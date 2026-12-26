@@ -38,15 +38,20 @@ type Mock struct {
 	changed chan struct{}
 }
 
-// MockOptions configures the initial instant of a mock clock.
+// MockOptions configures a mock clock. The zero value starts at the zero time.
 type MockOptions struct {
+	OverrideSettings MockSettings
+}
+
+// MockSettings sets the initial instant.
+type MockSettings struct {
 	Start time.Time
 }
 
-// NewMock returns a clock frozen at opts.Start.
+// NewMock returns a clock frozen at the start instant.
 func NewMock(opts MockOptions) *Mock {
 	mock := new(Mock)
-	mock.Set(opts.Start)
+	mock.Set(opts.OverrideSettings.Start)
 	return mock
 }
 

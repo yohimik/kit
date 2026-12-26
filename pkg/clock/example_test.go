@@ -8,7 +8,7 @@ import (
 )
 
 func ExampleNewMock() {
-	source := clock.NewMock(clock.MockOptions{Start: time.Date(2028, 2, 28, 12, 0, 0, 0, time.UTC)})
+	source := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2028, 2, 28, 12, 0, 0, 0, time.UTC)}})
 	deadline := source.Now().Add(time.Hour)
 	expired := func(c clock.Clockx) bool { return !c.Now().Before(deadline) }
 

@@ -18,7 +18,7 @@ All three clocks support concurrent reads. Accept `Clockx` for reads, `Scheduler
 
 ```go
 func TestExpiration(t *testing.T) {
-    source := clock.NewMock(clock.MockOptions{Start: time.Date(2028, 2, 28, 12, 0, 0, 0, time.UTC)})
+    source := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Date(2028, 2, 28, 12, 0, 0, 0, time.UTC)}})
     deadline := source.Now().Add(time.Hour)
     if expired(source, deadline) {
         t.Fatal("expired too early")
@@ -96,7 +96,7 @@ func TestPollTimeout(t *testing.T) {
 For timestamps that can lag behind the wall clock, create one cache and share it across callers.
 
 ```go
-source, err := clock.NewCached(ctx, clock.CachedOptions{Interval: time.Millisecond})
+source, err := clock.NewCached(ctx, clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Millisecond}})
 if err != nil {
     return err
 }

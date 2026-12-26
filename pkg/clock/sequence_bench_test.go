@@ -27,7 +27,7 @@ func BenchmarkParallelCachedExtended(b *testing.B) {
 }
 
 func BenchmarkParallelCachedExpiry(b *testing.B) {
-	cache, err := NewCached(b.Context(), CachedOptions{Interval: time.Hour})
+	cache, err := NewCached(b.Context(), CachedOptions{OverrideSettings: CachedSettings{Interval: time.Hour}})
 	if err != nil {
 		b.Fatal(err)
 	}

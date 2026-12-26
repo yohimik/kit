@@ -50,16 +50,21 @@ type Cached struct {
 	stopClose func() bool
 }
 
-// CachedOptions sets the lifetime of a cached sample.
+// CachedOptions configures a cached clock.
 type CachedOptions struct {
+	OverrideSettings CachedSettings
+}
+
+// CachedSettings sets the lifetime of a cached sample. The interval must be positive.
+type CachedSettings struct {
 	Interval time.Duration
 }
 
 // NewCached takes the first sample immediately. Refreshes stop when ctx is
 // canceled or Close returns. The interval must be positive.
 func NewCached(ctx context.Context, opts CachedOptions) (*Cached, error) {
-	if opts.Interval <= zeroDuration {
-		return nil, fmt.Errorf(intervalErrorFormat, opts.Interval)
+	if opts.OverrideSettings.Interval <= zeroDuration {
+		return nil, fmt.Errorf(intervalErrorFormat, opts.OverrideSettings.Interval)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -68,7 +73,7 @@ func NewCached(ctx context.Context, opts CachedOptions) (*Cached, error) {
 	c.sequence.Store(writerBit)
 	c.publish(time.Now())
 	// Expiration only invalidates the fast path. An idle cache never rearms itself.
-	c.timer = time.AfterFunc(opts.Interval, c.expire)
+	c.timer = time.AfterFunc(opts.OverrideSettings.Interval, c.expire)
 	c.stopClose = context.AfterFunc(ctx, c.Close)
 	c.sequence.Store(generationStep)
 	return c, nil
@@ -151,7 +156,7 @@ func (c *Cached) renew() time.Time {
 		default:
 			sample := time.Now()
 			c.publish(sample)
-			c.timer.Reset(c.opts.Interval)
+			c.timer.Reset(c.opts.OverrideSettings.Interval)
 			return sample.Round(zeroDuration)
 		}
 	}

@@ -13,7 +13,7 @@ import (
 func TestEndToEndExpiration(t *testing.T) {
 	zone := time.FixedZone("local test", -7*60*60)
 	start := time.Date(2028, time.February, 28, 23, 59, 59, 0, zone)
-	var mock clock.Mockx = clock.NewMock(clock.MockOptions{Start: start})
+	var mock clock.Mockx = clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: start}})
 	var source clock.Clockx = mock
 	deadline := source.Now().Add(time.Second)
 	isExpired := func() bool { return !source.Now().Before(deadline) }
@@ -69,7 +69,7 @@ func TestEndToEndCachedSamples(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		start := system.Now()
-		cache, err := clock.NewCached(ctx, clock.CachedOptions{Interval: time.Second})
+		cache, err := clock.NewCached(ctx, clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Second}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +97,7 @@ func TestEndToEndCachedSamples(t *testing.T) {
 
 func TestEndToEndCachedClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cache, err := clock.NewCached(t.Context(), clock.CachedOptions{Interval: time.Millisecond})
+		cache, err := clock.NewCached(t.Context(), clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Millisecond}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,20 +117,20 @@ func TestEndToEndCachedClose(t *testing.T) {
 
 func TestEndToEndInvalidCache(t *testing.T) {
 	for _, interval := range []time.Duration{0, -time.Nanosecond} {
-		if cache, err := clock.NewCached(t.Context(), clock.CachedOptions{Interval: interval}); err == nil || cache != nil {
+		if cache, err := clock.NewCached(t.Context(), clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: interval}}); err == nil || cache != nil {
 			t.Fatalf("accepted interval %v", interval)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if cache, err := clock.NewCached(ctx, clock.CachedOptions{Interval: time.Hour}); err != context.Canceled || cache != nil {
+	if cache, err := clock.NewCached(ctx, clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Hour}}); err != context.Canceled || cache != nil {
 		t.Fatalf("canceled constructor returned %v, %v", cache, err)
 	}
 }
 
 func TestEndToEndLazyRefresh(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		cache, err := clock.NewCached(t.Context(), clock.CachedOptions{Interval: time.Second})
+		cache, err := clock.NewCached(t.Context(), clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Second}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,7 +168,7 @@ func TestEndToEndIdleClocks(t *testing.T) {
 		start := time.Now()
 		var clocks []clock.Cachedx
 		for range 128 {
-			cache, err := clock.NewCached(ctx, clock.CachedOptions{Interval: time.Millisecond})
+			cache, err := clock.NewCached(ctx, clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Millisecond}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -189,7 +189,7 @@ func TestEndToEndIdleClocks(t *testing.T) {
 func TestEndToEndConcurrentStopAndRefresh(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	cache, err := clock.NewCached(ctx, clock.CachedOptions{Interval: time.Nanosecond})
+	cache, err := clock.NewCached(ctx, clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Nanosecond}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestEndToEndCancelAfterExpiryBeforeRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		cache, err := clock.NewCached(ctx, clock.CachedOptions{Interval: time.Second})
+		cache, err := clock.NewCached(ctx, clock.CachedOptions{OverrideSettings: clock.CachedSettings{Interval: time.Second}})
 		if err != nil {
 			t.Fatal(err)
 		}
