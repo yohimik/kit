@@ -27,7 +27,7 @@ type ParserDependencies struct {
 
 // NewParser snapshots the names. Flags may be registered until Parse is called.
 func NewParser(opts ParserOptions) Parser {
-	opts.OverrideSettings.Names = NewBindings(Options{Names: opts.OverrideSettings.Names})
+	opts.OverrideSettings.Names = NewBindings(Options{OverrideSettings: Settings{Names: opts.OverrideSettings.Names}})
 	return Parser{opts: opts}
 }
 

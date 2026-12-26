@@ -40,12 +40,17 @@ type Set map[string]Flag
 
 // Options supplies the long options accepted by a set.
 type Options struct {
+	OverrideSettings Settings
+}
+
+// Settings holds the flag definitions. Empty accepts no named options.
+type Settings struct {
 	Flags Set
 }
 
 // NewSet snapshots the flag definitions so the caller may reuse the input map.
 func NewSet(opts Options) Set {
-	return maps.Clone(opts.Flags)
+	return maps.Clone(opts.OverrideSettings.Flags)
 }
 
 const (

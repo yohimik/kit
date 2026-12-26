@@ -32,7 +32,7 @@ func TestEndToEndSubcommandOverrides(t *testing.T) {
 		"build.cache":  "cache",
 		"build.target": "target",
 	}
-	var bindings pflagbind.Boundx = mappings.Bind(pflagbind.BoundOptions{FlagSet: build})
+	var bindings pflagbind.Boundx = mappings.Bind(pflagbind.BoundOptions{Dependencies: pflagbind.BoundDependencies{FlagSet: build}})
 	if err := build.Parse(rest[1:]); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestEndToEndRejectedArgumentsAndRetry(t *testing.T) {
 
 func TestEndToEndOptions(t *testing.T) {
 	definitions := flags.Set{"debug": {Kind: flags.Bool}}
-	set := flags.NewSet(flags.Options{Flags: definitions})
+	set := flags.NewSet(flags.Options{OverrideSettings: flags.Settings{Flags: definitions}})
 	delete(definitions, "debug")
 	values, _, err := set.Parse([]string{"--debug=false"})
 	if err != nil || values["debug"] != false {
@@ -105,11 +105,11 @@ func TestEndToEndOptions(t *testing.T) {
 	}
 
 	names := pflagbind.Bindings{"logging.debug": "debug"}
-	bindings := pflagbind.NewBindings(pflagbind.Options{Names: names})
+	bindings := pflagbind.NewBindings(pflagbind.Options{OverrideSettings: pflagbind.Settings{Names: names}})
 	delete(names, "logging.debug")
 	fs := pflag.NewFlagSet("example", pflag.ContinueOnError)
 	fs.Bool("debug", true, "")
-	bound := bindings.Bind(pflagbind.BoundOptions{FlagSet: fs})
+	bound := bindings.Bind(pflagbind.BoundOptions{Dependencies: pflagbind.BoundDependencies{FlagSet: fs}})
 	if err := fs.Parse([]string{"--debug=false"}); err != nil {
 		t.Fatal(err)
 	}

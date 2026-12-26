@@ -12,9 +12,9 @@ import (
 )
 
 func run() error {
-	var native flags.Setx = flags.NewSet(flags.Options{Flags: flags.Set{
+	var native flags.Setx = flags.NewSet(flags.Options{OverrideSettings: flags.Settings{Flags: flags.Set{
 		"port": {Kind: flags.Int}, "tag": {Kind: flags.List, Key: "tags"}, "dry-run": {Kind: flags.Bool},
-	}})
+	}}})
 	overrides, rest, err := native.Parse([]string{"--port=0", "--tag", "a,b", "--dry-run", "run"})
 	if err != nil || overrides["port"] != 0 || len(overrides["tags"].([]string)) != 2 || overrides["dry-run"] != true || len(rest) != 1 {
 		return fmt.Errorf("flags: parsed %v, %v: %v", overrides, rest, err)

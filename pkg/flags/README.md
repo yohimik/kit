@@ -4,12 +4,12 @@ Parse long options into a map that can be passed directly to `config.Tree.Settin
 Accept `flags.Setx` to inject a parser. The parser uses only the Go standard library. The pflag adapter lives in a separate package so programs using the native parser do not link pflag.
 
 ```go
-set := flags.NewSet(flags.Options{Flags: flags.Set{
+set := flags.NewSet(flags.Options{OverrideSettings: flags.Settings{Flags: flags.Set{
     "log-level":   {Key: "logLevel"},
     "verbose":     {Kind: flags.Bool},
     "port":        {Key: "server.port", Kind: flags.Int},
     "concurrency": {Kind: flags.List},
-}})
+}}})
 overrides, rest, err := set.Parse(os.Args[1:])
 ```
 
@@ -28,11 +28,11 @@ overrides, rest, err := set.Parse(os.Args[1:])
 Import `github.com/yohimik/kit/pkg/flags/pflagbind`. Given a parsed `*pflag.FlagSet` named `fs`, map config paths to registered flag names.
 
 ```go
-bindings := pflagbind.NewBindings(pflagbind.Options{Names: pflagbind.Bindings{
+bindings := pflagbind.NewBindings(pflagbind.Options{OverrideSettings: pflagbind.Settings{Names: pflagbind.Bindings{
     "concurrency": "concurrency",
     "logLevel":    "log-level",
     "logFormat":   "log-format",
-}})
+}}})
 settings := tree.Settings(loader, bindings.Overrides(fs))
 ```
 
@@ -40,7 +40,7 @@ Use `pflagbind.Bindingsx` for the mapping and `pflagbind.Boundx` for a bound set
 The adapter ignores missing and unchanged flags. It uses `Value.String()` for scalars and `SliceValue.GetSlice()` for lists, so `--concurrency 4,2` decodes through `config.Ints`. Treat returned lists as read-only because pflag can share its backing storage.
 
 `NewBindings` copies the map of names. For repeated reads, call
-`bound := bindings.Bind(pflagbind.BoundOptions{FlagSet: fs})` once after registration, then call
+`bound := bindings.Bind(pflagbind.BoundOptions{Dependencies: pflagbind.BoundDependencies{FlagSet: fs}})` once after registration, then call
 `bound.Overrides()` after parsing. Rebind if the command replaces or adds flags. Read the set only while it is stable.
 
 To pass a pflag set where a `flags.Setx` is expected, such as the `Flags` dependency of a [service](../service),
