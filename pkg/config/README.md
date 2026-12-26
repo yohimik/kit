@@ -158,6 +158,7 @@ names a file or a nonempty list of files. Quote single-line scripts so YAML read
   `*config.RefError` with a `Target()`. An empty referenced file is a `RefError` caused by
   `ErrRefEmptyFile`. An application with its own wording rebuilds the chain from these values with
   `config.NewKeyError`, `config.NewRefError` and its own cause, as the [condition tests](conditional_test.go) do.
+- A `KeyError`, `FileError` or `RefError` built without a cause prints `no cause was given` in its place.
 - Every error type has a constructor that takes its options, such as
   `config.NewFileError(config.FileErrorOptions{...})`, and methods for its values: `FileError.Path()`,
   `RefChainError.Chain()` and `Depth()`, `UnknownKeyError.Key()`, `FoldCollisionError.At()`, `First()`

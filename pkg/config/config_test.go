@@ -83,6 +83,12 @@ func TestErrorsRenderTheirParts(t *testing.T) {
 			`env: keys "A" and "a" collide case-insensitively`, ErrFoldCollision},
 		{NewNoConfigError(NoConfigErrorOptions{OverrideSettings: NoConfigErrorSettings{Dir: "/repo", Names: []string{"app.json", "app.yaml"}}}),
 			"no config file found in /repo or any parent directory (tried app.json, app.yaml)", ErrNoConfig},
+		{NewKeyError(KeyErrorOptions{OverrideSettings: KeyErrorSettings{File: "a.json", Key: "env"}}),
+			"a.json: env: no cause was given", nil},
+		{NewFileError(FileErrorOptions{OverrideSettings: FileErrorSettings{Path: "a.json"}}),
+			"cannot read a.json: no cause was given", nil},
+		{NewRefError(RefErrorOptions{OverrideSettings: RefErrorSettings{Target: "./a.json"}}),
+			`$ref "./a.json": no cause was given`, nil},
 		{Wants("flow.build", "a list of names"), "flow.build: wants a list of names", nil},
 	} {
 		if got := tc.err.Error(); got != tc.want {

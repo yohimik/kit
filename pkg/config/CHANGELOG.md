@@ -7,7 +7,7 @@
 - build every error type and flat option through its options ([3bb5ad2](https://github.com/yohimik/kit/commit/3bb5ad2c0510e15cfe0c0d895bb45126c6ec2493))
   FileError, KeyError, RefChainError, UnknownKeyError, FoldCollisionError,
   NoConfigError, RefTargetError and RefError get New constructors that take
-  OverrideSettings and Dependencies, and their values are read through
+  OverrideSettings and, where it wraps a cause, Dependencies, and their values are read through
   methods. Shell, NewTree and PrepareEdits take their values in
   OverrideSettings.
 

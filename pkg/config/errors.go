@@ -29,6 +29,7 @@ const (
 	noConfigErrorFormat           = "no config file found in %s or any parent directory (tried %s)"
 	typeMismatchErrorFormat       = "%s: wants %s"
 	refErrorFormat                = "$ref %q: %s"
+	missingCauseMessage           = "no cause was given"
 	emptyRefListErrorFormat       = "%s (%s list must hold at least one path)"
 	refEntryErrorFormat           = "%s (invalid entry %s[%d])"
 	emptyRefFileErrorMessage      = "the file is empty, so the key would have no value"
@@ -93,7 +94,7 @@ type FileErrorSettings struct {
 	Path string
 }
 
-// FileErrorDependencies holds the caller-owned cause. It must not be nil.
+// FileErrorDependencies holds the caller-owned cause. Nil prints as "no cause was given".
 type FileErrorDependencies struct {
 	Cause error
 }
@@ -105,7 +106,7 @@ func NewFileError(opts FileErrorOptions) *FileError { return &FileError{opts: op
 func (e *FileError) Path() string { return e.opts.OverrideSettings.Path }
 
 func (e *FileError) Error() string {
-	return fileReadErrorPrefix + e.Path() + errorSeparator + e.opts.Dependencies.Cause.Error()
+	return fileReadErrorPrefix + e.Path() + errorSeparator + describeCause(e.opts.Dependencies.Cause)
 }
 
 // Unwrap returns the cause.
@@ -128,7 +129,7 @@ type KeyErrorSettings struct {
 	Key  string
 }
 
-// KeyErrorDependencies holds the caller-owned cause. It must not be nil.
+// KeyErrorDependencies holds the caller-owned cause. Nil prints as "no cause was given".
 type KeyErrorDependencies struct {
 	Cause error
 }
@@ -143,7 +144,7 @@ func (e *KeyError) File() string { return e.opts.OverrideSettings.File }
 func (e *KeyError) Key() string { return e.opts.OverrideSettings.Key }
 
 func (e *KeyError) Error() string {
-	return e.File() + errorSeparator + e.Key() + errorSeparator + e.opts.Dependencies.Cause.Error()
+	return e.File() + errorSeparator + e.Key() + errorSeparator + describeCause(e.opts.Dependencies.Cause)
 }
 
 // Unwrap returns the cause.
@@ -252,7 +253,7 @@ type RefErrorSettings struct {
 
 // RefErrorDependencies holds the caller-owned cause.
 type RefErrorDependencies struct {
-	// Cause says why the file could not be used. It must not be nil.
+	// Cause says why the file could not be used. Nil prints as "no cause was given".
 	Cause error
 }
 
@@ -263,7 +264,7 @@ func NewRefError(opts RefErrorOptions) *RefError { return &RefError{opts: opts} 
 func (e *RefError) Target() string { return e.opts.OverrideSettings.Target }
 
 func (e *RefError) Error() string {
-	return fmt.Sprintf(refErrorFormat, e.Target(), e.opts.Dependencies.Cause.Error())
+	return fmt.Sprintf(refErrorFormat, e.Target(), describeCause(e.opts.Dependencies.Cause))
 }
 
 // Unwrap returns the cause.
@@ -418,6 +419,15 @@ func (e *NoConfigError) Error() string {
 
 // Unwrap returns ErrNoConfig.
 func (e *NoConfigError) Unwrap() error { return ErrNoConfig }
+
+// A frame built without a cause still prints, so a helper that rewrites a
+// chain and returns nil cannot make Error panic.
+func describeCause(cause error) string {
+	if cause == nil {
+		return missingCauseMessage
+	}
+	return cause.Error()
+}
 
 // The loader builds these from positions it already holds.
 func newFileError(path string, cause error) *FileError {
