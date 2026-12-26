@@ -7,10 +7,13 @@ Start with the README for the library you are changing.
 The [Go workspace](go.work) links the modules for local development. Keep each module usable on its own.
 Keep dependencies for comparisons in the related package’s `benchmarks` module.
 
-Use Docker and Dispat v1.11.0-rc.15, the version pinned in [CI setup](.github/actions/setup-dispat/action.yml).
+Use Docker and Dispat v1.11.0-rc.19, the version pinned in [CI setup](.github/actions/setup-dispat/action.yml).
 Run commands from the repository root. Use `dispat --help` for help. Running bare `dispat` starts a release.
 
 ```sh
+# Check packages affected by the latest commit and their consumers.
+dispat run check --since HEAD~1 --consumers
+
 # Check every package in a checkout with Git history.
 dispat run check --since all
 
@@ -198,7 +201,10 @@ the rename.
 ## Tests and benchmarks
 
 Add a regression test for each fix. Exercise success, failure and cancellation where applicable. Keep fixtures and expected results easy to compare.
-Use `TestEndToEnd` as the prefix for integration tests. The [test workflow](.github/workflows/tests.yml) discovers modules under `pkg/*/go.mod` and runs each package and script combination as a separate parallel job on pushes, pull requests and before release.
+Use `TestEndToEnd` as the prefix for integration tests.
+The [test workflow](.github/workflows/tests.yml) runs one parallel job per suite.
+On pushes and pull requests, `dispat run <script> --since HEAD~1 --consumers` selects packages affected
+by the latest commit and their transitive consumers. On a multi-commit push, only the tip commit determines selection.
 
 The `check` script covers vet, unit tests, integration tests, comparison correctness tests, the race detector and builds.
 `test:integration` runs only end-to-end tests. `test:benchmarks` verifies the comparison suites without timing them.
@@ -227,6 +233,7 @@ Support speed or allocation claims with before-and-after measurements. Record th
 Keep the [main README](README.md) focused on the package list. Put usage, examples and behavior changes in the relevant package README.
 Report review findings and checks in the conversation or pull request. Keep standalone review reports out of the repository.
 
-Maintainers start the [release workflow](.github/workflows/release.yml) from `main`. It checks for releasable changes before testing every package.
+Maintainers start the [release workflow](.github/workflows/release.yml) from `main`. If Dispat finds releasable changes,
+the same test workflow runs every suite with `--since all`. All suites must pass before release.
 Dispat runs unit and integration stages in parallel, builds, then pushes module tags of the form `pkg/<name>/v<version>`.
 The final job fetches each pushed version into a clean consumer module and builds it.

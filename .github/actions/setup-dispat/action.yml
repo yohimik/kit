@@ -3,8 +3,8 @@ description: Install the pinned Dispat CLI for Kit workflows
 runs:
   using: composite
   steps:
-    - uses: yohimik/dispat@49dea387cf4f0d54000e042bfe0ee795b54b59a3 # v1.11.0-rc.15
+    - uses: yohimik/dispat@3213501fe5a86f4e82661a5adada265d59ad2e7e # v1.11.0-rc.19
       with:
-        version: v1.11.0-rc.15
+        version: v1.11.0-rc.19
     - shell: bash
       run: dispat --version

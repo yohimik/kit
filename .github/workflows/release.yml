@@ -40,6 +40,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.releasing == 'true'
     uses: ./.github/workflows/tests.yml
+    with:
+      since: all
 
   release:
     name: Run Dispat release
