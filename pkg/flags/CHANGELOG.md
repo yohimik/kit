@@ -1,5 +1,14 @@
 # Changelog
 
+## pkg/flags/v1.0.0-rc.1 (2026-12-26)
+
+### Features
+
+- take flag definitions, names and the flag set in options halves ([3d31b2b](https://github.com/yohimik/kit/commit/3d31b2b51e75f962097ed845554f155e48893873))
+  flags.Options and pflagbind.Options hold Settings in OverrideSettings, and
+  BoundOptions holds the flag set in Dependencies.
+
+
 ## pkg/flags/v1.0.0-rc.0 (2026-12-24)
 
 ### Breaking Changes

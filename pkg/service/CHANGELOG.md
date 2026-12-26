@@ -1,5 +1,19 @@
 # Changelog
 
+## pkg/service/v1.0.0-rc.3 (2026-12-26)
+
+### Fixes
+
+- read fold collisions through the config error methods ([11da719](https://github.com/yohimik/kit/commit/11da719e6af3cfff44cc5194870cfff971ebaaf9))
+
+### Dependencies
+
+- [clock](https://github.com/yohimik/kit/releases/tag/pkg/clock/v1.0.0-rc.2): 1.0.0-rc.1 -> 1.0.0-rc.2
+- [config](https://github.com/yohimik/kit/releases/tag/pkg/config/v1.0.0-rc.2): 1.0.0-rc.1 -> 1.0.0-rc.2
+- [flags](https://github.com/yohimik/kit/releases/tag/pkg/flags/v1.0.0-rc.1): 1.0.0-rc.0 -> 1.0.0-rc.1
+- [graceful](https://github.com/yohimik/kit/releases/tag/pkg/graceful/v1.0.0-rc.2): 1.0.0-rc.1 -> 1.0.0-rc.2
+
+
 ## pkg/service/v1.0.0-rc.2 (2026-12-25)
 
 ### Features

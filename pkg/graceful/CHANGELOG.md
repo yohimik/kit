@@ -1,5 +1,14 @@
 # Changelog
 
+## pkg/graceful/v1.0.0-rc.2 (2026-12-26)
+
+### Features
+
+- build ShutdownError with NewShutdownError ([7445be4](https://github.com/yohimik/kit/commit/7445be465c684bc3ed78d80452d0836daa4a657e))
+  The stage and signal are read through Stage and Signal, and a Watchx of
+  the caller can build the same cause from ShutdownErrorOptions.
+
+
 ## pkg/graceful/v1.0.0-rc.1 (2026-12-25)
 
 ### Features

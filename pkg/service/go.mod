@@ -3,10 +3,10 @@ module github.com/yohimik/kit/pkg/service
 go 1.25.0
 
 require (
-	github.com/yohimik/kit/pkg/clock v1.0.0-rc.1
-	github.com/yohimik/kit/pkg/config v1.0.0-rc.1
-	github.com/yohimik/kit/pkg/flags v1.0.0-rc.0
-	github.com/yohimik/kit/pkg/graceful v1.0.0-rc.1
+	github.com/yohimik/kit/pkg/clock v1.0.0-rc.2
+	github.com/yohimik/kit/pkg/config v1.0.0-rc.2
+	github.com/yohimik/kit/pkg/flags v1.0.0-rc.1
+	github.com/yohimik/kit/pkg/graceful v1.0.0-rc.2
 	github.com/yohimik/kit/pkg/logger v1.0.0-rc.2
 	github.com/yohimik/kit/pkg/pubsub v1.0.0-rc.1
 )

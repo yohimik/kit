@@ -1,5 +1,14 @@
 # Changelog
 
+## pkg/clock/v1.0.0-rc.2 (2026-12-26)
+
+### Features
+
+- take the mock start and the cache interval in OverrideSettings ([5b64202](https://github.com/yohimik/kit/commit/5b64202ffa826e573e9a0fc42ff5a8cff0fa3fe0))
+  MockOptions and CachedOptions now hold MockSettings and CachedSettings,
+  so every clock constructor follows the options convention.
+
+
 ## pkg/clock/v1.0.0-rc.1 (2026-12-25)
 
 ### Features
