@@ -117,7 +117,15 @@ Every Go package follows the same constructor convention. Export one options str
 implementation and pass it by value, even when it has only one field. Keep a caller's
 `context.Context` first and separate. Use ordinary parameters for operations on a constructed value.
 
-Use this shape whenever a constructor accepts both settings and runtime dependencies.
+Every exported struct that a caller constructs and that keeps unexported state has an exported
+constructor that takes its options struct. This includes error types. Read its values through
+methods, and never build it with a struct literal or with positional parameters. Three kinds of
+struct are exempt: a plain data struct whose fields are all exported, such as `config.Tree`,
+a log field built by a helper such as `logger.Str` or `config.Str`, and a handle that an
+operation returns, such as `pubsub.Subscription`.
+
+The options struct holds `OverrideSettings`, `Dependencies` or both. Leave out the half that has
+nothing to hold, and leave the options struct empty when the implementation takes no input.
 
 ```go
 type Options struct {
@@ -134,9 +142,11 @@ type Options struct {
 - Store the options together on the implementation. Apply defaults to the constructor's copy,
   fill only missing dependencies and preserve explicit settings and caller-owned resources.
   Document zero values and which inputs are copied or retained.
-- Use keyed literals so adding an option leaves existing calls valid. Keep single-purpose options
-  flat. For additional implementations, prefix the exported types consistently, as in
+- Use keyed literals so adding an option leaves existing calls valid. Never put a value directly
+  on the options struct. For additional implementations, prefix the exported types consistently, as in
   `EnvBindingOptions`, `EnvBindingSettings` and `EnvBindingDependencies`.
+- An error type puts what it describes, such as a file, key or index, in settings and the wrapped
+  error in `Dependencies.Cause`. An unexported helper may build it from short positional parameters.
 
 See [logger](pkg/logger/output.go) for a constructor and [service](pkg/service/options.go) for
 an example of passing dependencies between packages.
