@@ -25,22 +25,51 @@ var (
 // matches its stage and context.Canceled, so code that only asks whether the
 // work was canceled needs no change.
 type ShutdownError struct {
-	// Stage is ErrSoftShutdown or ErrHardShutdown.
+	opts ShutdownErrorOptions
+}
+
+// ShutdownErrorOptions separates the stage from the signal that started it.
+type ShutdownErrorOptions struct {
+	OverrideSettings ShutdownErrorSettings
+	Dependencies     ShutdownErrorDependencies
+}
+
+// ShutdownErrorSettings names the stage.
+type ShutdownErrorSettings struct {
+	// Stage is ErrSoftShutdown or ErrHardShutdown. Nil stands for ErrSoftShutdown.
 	Stage error
-	// Signal is the signal that started the stage. It is nil when the
-	// Watchx does not report signals.
+}
+
+// ShutdownErrorDependencies holds the signal received from the process.
+type ShutdownErrorDependencies struct {
+	// Signal is nil when the Watchx does not report signals.
 	Signal os.Signal
 }
 
-func (e *ShutdownError) Error() string {
-	if e.Signal == nil {
-		return e.Stage.Error()
+// NewShutdownError builds the cause WithSoftShutdown and WithHardShutdown use,
+// for a test double or a Watchx of the caller's own.
+func NewShutdownError(opts ShutdownErrorOptions) *ShutdownError {
+	if opts.OverrideSettings.Stage == nil {
+		opts.OverrideSettings.Stage = ErrSoftShutdown
 	}
-	return e.Stage.Error() + signalSeparator + e.Signal.String()
+	return &ShutdownError{opts: opts}
+}
+
+// Stage returns ErrSoftShutdown or ErrHardShutdown.
+func (e *ShutdownError) Stage() error { return e.opts.OverrideSettings.Stage }
+
+// Signal returns the signal that started the stage, or nil when it is unknown.
+func (e *ShutdownError) Signal() os.Signal { return e.opts.Dependencies.Signal }
+
+func (e *ShutdownError) Error() string {
+	if e.Signal() == nil {
+		return e.Stage().Error()
+	}
+	return e.Stage().Error() + signalSeparator + e.Signal().String()
 }
 
 // Unwrap lets errors.Is match the stage and context.Canceled.
-func (e *ShutdownError) Unwrap() []error { return []error{e.Stage, context.Canceled} }
+func (e *ShutdownError) Unwrap() []error { return []error{e.Stage(), context.Canceled} }
 
 // SignalWatchx is a Watchx that also reports which signal started each stage.
 // A Subscription implements it.
@@ -64,11 +93,11 @@ type Watchx interface {
 // returned function to release the watcher, as with context.WithCancel.
 func WithSoftShutdown(parent context.Context, subscription Watchx) (context.Context, context.CancelFunc) {
 	return withStage(parent, subscription.WatchSoftShutdown(), subscription.Done(), func() error {
-		cause := &ShutdownError{Stage: ErrSoftShutdown}
+		var signal os.Signal
 		if source, ok := subscription.(SignalWatchx); ok {
-			cause.Signal = source.SoftSignal()
+			signal = source.SoftSignal()
 		}
-		return cause
+		return newShutdownError(ErrSoftShutdown, signal)
 	})
 }
 
@@ -78,11 +107,18 @@ func WithSoftShutdown(parent context.Context, subscription Watchx) (context.Cont
 // returned function to release the watcher, as with context.WithCancel.
 func WithHardShutdown(parent context.Context, subscription Watchx) (context.Context, context.CancelFunc) {
 	return withStage(parent, subscription.WatchHardShutdown(), subscription.Done(), func() error {
-		cause := &ShutdownError{Stage: ErrHardShutdown}
+		var signal os.Signal
 		if source, ok := subscription.(SignalWatchx); ok {
-			cause.Signal = source.HardSignal()
+			signal = source.HardSignal()
 		}
-		return cause
+		return newShutdownError(ErrHardShutdown, signal)
+	})
+}
+
+func newShutdownError(stage error, signal os.Signal) *ShutdownError {
+	return NewShutdownError(ShutdownErrorOptions{
+		OverrideSettings: ShutdownErrorSettings{Stage: stage},
+		Dependencies:     ShutdownErrorDependencies{Signal: signal},
 	})
 }
 

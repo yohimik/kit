@@ -155,8 +155,8 @@ func TestEndToEndShutdownCauseNamesTheSignal(t *testing.T) {
 		if !errors.As(context.Cause(soft), &first) || !errors.As(context.Cause(hard), &second) {
 			t.Fatalf("causes %v and %v are not shutdown errors", context.Cause(soft), context.Cause(hard))
 		}
-		if first.Signal != os.Interrupt || second.Signal != syscall.SIGTERM || s.SoftSignal() != os.Interrupt || s.HardSignal() != syscall.SIGTERM {
-			t.Fatalf("signals %v and %v", first.Signal, second.Signal)
+		if first.Signal() != os.Interrupt || second.Signal() != syscall.SIGTERM || s.SoftSignal() != os.Interrupt || s.HardSignal() != syscall.SIGTERM {
+			t.Fatalf("signals %v and %v", first.Signal(), second.Signal())
 		}
 		if !errors.Is(first, context.Canceled) || !errors.Is(second, graceful.ErrHardShutdown) || errors.Is(first, graceful.ErrHardShutdown) {
 			t.Fatalf("causes %v and %v match the wrong errors", first, second)
@@ -175,8 +175,11 @@ func TestEndToEndShutdownCauseNamesTheSignal(t *testing.T) {
 		ctx, release := with(t.Context(), watch)
 		defer release()
 		var cause *graceful.ShutdownError
-		if !errors.As(context.Cause(ctx), &cause) || cause.Signal != nil || cause.Error() != stage.Error() {
+		if !errors.As(context.Cause(ctx), &cause) || cause.Signal() != nil || cause.Stage() != stage || cause.Error() != stage.Error() {
 			t.Fatalf("a watch without signals gave %v", context.Cause(ctx))
 		}
+	}
+	if unstaged := graceful.NewShutdownError(graceful.ShutdownErrorOptions{}); !errors.Is(unstaged, graceful.ErrSoftShutdown) {
+		t.Fatalf("a shutdown error without a stage is %v", unstaged)
 	}
 }

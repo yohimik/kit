@@ -58,7 +58,8 @@ return run(ctx)
 - `ctx.Err()` returns `context.Canceled`. `context.Cause(ctx)` returns a `*graceful.ShutdownError` that
   matches `graceful.ErrSoftShutdown` or `graceful.ErrHardShutdown` and also `context.Canceled`, so the
   caller can tell a shutdown from another cancellation and existing cancellation checks keep working.
-- `ShutdownError.Signal` holds the signal that started the stage. `SoftSignal` and `HardSignal` on the
+- `ShutdownError.Signal()` returns the signal that started the stage and `Stage()` the matching sentinel.
+  Build one for a test double with `graceful.NewShutdownError`. `SoftSignal` and `HardSignal` on the
   subscription return the same value, and nil before the stage.
 - Call the returned function when the work ends. It releases the watcher, as with `context.WithCancel`.
 - Both functions accept `graceful.Watchx`, the three channel methods of a subscription. A value that
