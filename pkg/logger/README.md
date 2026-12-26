@@ -141,7 +141,7 @@ logger.GetLogger(ctx).Warn("retrying", logger.Int("attempt", 2))
 03:04:05 WRN slow tries=2 worker=api
 ```
 
-- All three reserve `time`, `level` and `message`. Text also reserves `msg`. A field with a reserved key is
+- All three built-in formats reserve `time`, `level` and `message`. Text also reserves `msg`. A field with a reserved key is
   kept under `fields.` and its key, such as `fields.message`. For repeated keys the last value wins.
   Each event carries `time`, including the zero time of an unset mock clock.
 - JSON writes `level`, `time`, `message` and then the fields. Set `Settings.AreFieldsFirst` to write `level`,
@@ -213,6 +213,10 @@ The zero `WrapOptions` disables logging. Set `OverrideSettings: logger.WrapSetti
 fatal events to the backend without an automatic `stack` field. Wrapping a `*Logger` returns it unchanged, or a copy
 without traces when that setting asks for one. The backend receives inherited fields first, followed by
 event fields and any automatic trace. Its `Log` method should return normally at every level so `Fatal` can flush it.
+The backend receives each field as the caller passed it. The `fields.` prefix for reserved keys, the
+choice of the last value for a repeated key and `Settings.TimeFormat` belong to the built-in formats, so a
+backend or `Formatterx` of your own applies its own rules. A `Stringer` field arrives as a `fmt.Stringer`
+and an `Errs` field as `[]error`. Write their text, as you would call `String` on `logger.HexBytes`.
 Copy fields you need to keep after the call. The [examples](example_test.go) use both a custom backend and the default encoder.
 
 ## Performance
