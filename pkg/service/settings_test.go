@@ -32,8 +32,8 @@ func (testLogHooks) Format(record logger.Record) ([]byte, error) {
 func TestEndToEndLoggingDependencies(t *testing.T) {
 	var out bytes.Buffer
 	hooks := testLogHooks{}
-	serviceClock := clock.NewMock(clock.MockOptions{Start: time.Unix(60, 0)})
-	logClock := clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0)})
+	serviceClock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Unix(60, 0)}})
+	logClock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Unix(0, 0)}})
 	loader := config.NewLoader(config.Options{
 		OverrideSettings: config.Settings{
 			Flags: config.Overrides{
@@ -81,7 +81,7 @@ func TestEndToEndNameSources(t *testing.T) {
 		{"explicit empty", []string{"APP_NAME=environment"}, []string{"--name="}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			parser := flags.NewSet(flags.Options{Flags: flags.Set{"name": {Kind: flags.String}}})
+			parser := flags.NewSet(flags.Options{OverrideSettings: flags.Settings{Flags: flags.Set{"name": {Kind: flags.String}}}})
 			overrides, _, err := parser.Parse(test.args)
 			if err != nil {
 				t.Fatal(err)

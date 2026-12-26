@@ -79,7 +79,7 @@ func (s *Service) settingsFailureReason(err error) string {
 		return invalidNameReason
 	}
 	var collision *config.FoldCollisionError
-	if errors.As(err, &collision) && config.Fold(collision.At) != loggerSetting && config.Fold(collision.First) == nameSetting {
+	if errors.As(err, &collision) && config.Fold(collision.At()) != loggerSetting && config.Fold(collision.First()) == nameSetting {
 		return invalidNameReason
 	}
 	return invalidLoggingReason

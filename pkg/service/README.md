@@ -39,10 +39,10 @@ application and pass the supplied flags to `config.Settings.Flags`. The [loader]
 owns the file path, environment bindings and flag overrides. The application owns the signal listener.
 
 ```go
-parser := flags.NewSet(flags.Options{Flags: flags.Set{
+parser := flags.NewSet(flags.Options{OverrideSettings: flags.Settings{Flags: flags.Set{
     "name":      {Kind: flags.String},
     "log-level": {Key: "logger.level"},
-}})
+}}})
 overrides, _, err := parser.Parse(os.Args[1:])
 if err != nil {
     return err

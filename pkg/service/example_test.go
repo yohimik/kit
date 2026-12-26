@@ -17,7 +17,7 @@ type scheduler struct{ *service.Service }
 func (s scheduler) nextRun() time.Time { return s.Clock().Now().Add(time.Hour) }
 
 func ExampleNewWithContext() {
-	source := clock.NewMock(clock.MockOptions{Start: time.Unix(0, 0).UTC()})
+	source := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Unix(0, 0).UTC()}})
 	s := scheduler{service.NewWithContext(context.Background(), service.Options{
 		OverrideSettings: service.Settings{Name: "daily"},
 		Dependencies:     service.Dependencies{Clock: source},
@@ -32,7 +32,7 @@ func ExampleNewWithContext() {
 }
 
 func ExampleService_Load() {
-	parser := flags.NewSet(flags.Options{Flags: flags.Set{"name": {Kind: flags.String}}})
+	parser := flags.NewSet(flags.Options{OverrideSettings: flags.Settings{Flags: flags.Set{"name": {Kind: flags.String}}}})
 	overrides, _, err := parser.Parse([]string{"--name=queue"})
 	if err != nil {
 		panic(err)

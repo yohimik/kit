@@ -37,7 +37,7 @@ func TestEndToEndLoad(t *testing.T) {
 	t.Setenv("KIT_WORKER_SERVER_PORT", "9000")
 	t.Setenv("KIT_WORKER_SERVER_HOST", "")
 	var out bytes.Buffer
-	clock := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0).UTC()})
+	clock := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Unix(100, 0).UTC()}})
 	loader := config.NewLoader(config.Options{
 		OverrideSettings: config.Settings{Path: path, Flags: config.Overrides{"logger.batchSize": 2, "server.port": 0}},
 		Dependencies: config.Dependencies{
@@ -538,7 +538,7 @@ func TestEndToEndPrettyLogSettings(t *testing.T) {
 	s := service.New(service.Options{
 		OverrideSettings: service.Settings{Name: "worker"},
 		Dependencies: service.Dependencies{
-			Clock:  clock.NewMock(clock.MockOptions{Start: stamp}),
+			Clock:  clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: stamp}}),
 			Config: config.NewLoader(config.Options{OverrideSettings: config.Settings{Path: path}}),
 			Log:    logger.Dependencies{Output: &out},
 		},
@@ -719,7 +719,7 @@ func TestEndToEndGeneratedLogSettings(t *testing.T) {
 }
 
 func TestEndToEndServiceClock(t *testing.T) {
-	source := clock.NewMock(clock.MockOptions{Start: time.Unix(100, 0).UTC()})
+	source := clock.NewMock(clock.MockOptions{OverrideSettings: clock.MockSettings{Start: time.Unix(100, 0).UTC()}})
 	var out bytes.Buffer
 	s := service.New(service.Options{Dependencies: service.Dependencies{
 		Clock: source,
