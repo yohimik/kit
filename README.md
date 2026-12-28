@@ -1,5 +1,7 @@
 # kit
 
+[![Combined Go coverage](https://raw.githubusercontent.com/yohimik/kit/badges/coverage.svg)](https://github.com/yohimik/kit/actions/workflows/coverage.yml)
+
 kit is a collection of Go libraries for building command-line tools, backend services and other applications.
 The configuration decoder and native flag parser avoid reflection to keep Kit friendly to TinyGo.
 CI runs TinyGo smoke tests for affected packages and checks every package before release.

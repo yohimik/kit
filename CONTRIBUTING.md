@@ -206,6 +206,11 @@ The [test workflow](.github/workflows/tests.yml) runs one parallel job per suite
 On pushes and pull requests, `dispat run <script> --since HEAD~1 --consumers` selects packages affected
 by the latest commit and their transitive consumers. On a multi-commit push, only the tip commit determines selection.
 
+Run `dispat exec coverage` from the repository root to reproduce the README badge.
+The [coverage workflow](.github/workflows/coverage.yml) runs unit and end-to-end tests across all library modules
+on pushes to `main`. It measures statement coverage in one Go profile, excluding the separate benchmark modules,
+and publishes the SVG to the `badges` branch.
+
 The `check` script covers vet, unit tests, integration tests, comparison correctness tests, the race detector and builds.
 `test:integration` runs only end-to-end tests. `test:benchmarks` verifies the comparison suites without timing them.
 

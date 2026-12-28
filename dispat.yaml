@@ -13,6 +13,19 @@ spaces:
   pkg:
     path: pkg
 
+scripts:
+  coverage: |-
+    set -eu
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    set --
+    for module in pkg/*/go.mod; do
+      set -- "$@" "./${module%/go.mod}/..."
+    done
+    go test -mod=readonly -coverpkg=github.com/yohimik/kit/pkg/... -coverprofile="$temp/coverage.out" "$@"
+    go tool cover -func="$temp/coverage.out" > "$temp/report"
+    tail -n 1 "$temp/report"
+
 dependencies:
   config: clock
   graceful: pubsub
