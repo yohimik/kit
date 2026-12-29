@@ -4,42 +4,17 @@ autoVersion:
   enabled: true
   syncLock: [go-mod-tidy]
 
-packages:
-  config:
-    # The clock tag is created with the consumers in the coordinated release.
-    scripts:
-      go-mod-tidy: &tidyWithClock |-
-        set -eu
-        temp=$(mktemp -d)
-        trap 'rm -rf "$temp"' EXIT
-        cp go.mod go.sum "$temp/"
-        go mod edit -modfile="$temp/go.mod" -replace="github.com/yohimik/kit/pkg/clock=$PWD/../clock"
-        go mod tidy -modfile="$temp/go.mod" -diff
-  logger:
-    scripts:
-      go-mod-tidy: *tidyWithClock
-  graceful:
-    # The pubsub tag does not exist until the coordinated release is pushed.
-    scripts:
-      go-mod-tidy: |-
-        set -eu
-        temp=$(mktemp -d)
-        trap 'rm -rf "$temp"' EXIT
-        cp go.mod "$temp/go.mod"
-        go mod edit -modfile="$temp/go.mod" -replace="github.com/yohimik/kit/pkg/pubsub=$PWD/../pubsub"
-        go mod tidy -modfile="$temp/go.mod" -diff
-  service:
-    # Check the coordinated versions before their tags are available.
-    scripts:
-      go-mod-tidy: |-
-        set -eu
-        temp=$(mktemp -d)
-        trap 'rm -rf "$temp"' EXIT
-        cp go.mod go.sum "$temp/"
-        for provider in clock config flags graceful logger pubsub; do
-          go mod edit -modfile="$temp/go.mod" -replace="github.com/yohimik/kit/pkg/$provider=$PWD/../$provider"
-        done
-        go mod tidy -modfile="$temp/go.mod" -diff
+runtimes:
+  scripts:
+    test:tinygo:dispat:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../.github/Dockerfile.tinygo
+        args: {MODULE: $DISPAT_PACKAGE}
+  stages:
+    publish: {type: os}
+    postPublish: {type: os}
 
 scripts:
   vet: &vet go vet ./...
@@ -50,18 +25,24 @@ scripts:
   build: &build go build -mod=readonly ./...
   check: [*vet, *unit, *integration, *benchmarks, *race, *build]
   test:tinygo: tinygo run ./internal/tinygo
+  test:tinygo:dispat: dispat:build
 
   bench: go test -mod=readonly -run '^$' -bench . -benchmem ./...
   compare: go -C benchmarks test -mod=readonly -run '^$' -bench . -benchmem -benchtime=250ms -count=5
 
-  go-mod-tidy: go mod tidy
+  go-mod-tidy: GOWORK=off go mod tidy
+  release-unit: GOWORK=off go test -mod=readonly -skip '^TestEndToEnd' ./...
+  release-integration: GOWORK=off go test -mod=readonly -run '^TestEndToEnd' ./...
+  release-build: GOWORK=off go build -mod=readonly ./...
+  changelog: dispat changelog --ignore-errors=false
+  commit: dispat commit --tag --push
+  released: printf '%s\n' "$DISPAT_TAG" >> "${KIT_RELEASE_TAGS:-/dev/null}"
   verify-install: |-
     set -eu
-    export GOPRIVATE=github.com/yohimik/kit
+    export GOWORK=off
     module=$(go list -find -f '{{.Module.Path}}' .)
     cd "$(mktemp -d)"
     go mod init example.com/consumer
-    go work init .
     verify() {
       go get "$module/...@$1"
       test "$(go list -m -f '{{.Version}}' "$module")" = "$1"
@@ -71,9 +52,11 @@ scripts:
 
 # Dispat records and pushes the module tags after the build succeeds.
 flow:
-  unit: {script: 'test:unit', before: build, parallel: integration}
-  integration: {script: 'test:integration', before: build}
-  build: build
+  unit: {script: release-unit, before: build, parallel: integration}
+  integration: {script: release-integration, before: build}
+  build: release-build
+  publish: [changelog, commit]
+  postPublish: released
 
 github:
   footer:

@@ -65,14 +65,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
-          log="$RUNNER_TEMP/release.jsonl"
+          export KIT_RELEASE_TAGS="$RUNNER_TEMP/release-tags"
+          : > "$KIT_RELEASE_TAGS"
           status=0
-          dispat release --require-release --log-format json > "$log" 2>&1 || status=$?
-          cat "$log"
+          dispat release --require-release --log-format json || status=$?
           modules=$(jq -Rnc '[
-            inputs | fromjson? | select(.message == "pushed release commit and tags")
-            | .tags[] | capture("^pkg/(?<package>[^/]+)/(?<version>v[^/]+)$")
-          ]' "$log")
+            inputs | capture("^pkg/(?<package>[^/]+)/(?<version>v[^/]+)$")
+          ]' "$KIT_RELEASE_TAGS")
           echo "modules=$modules" >> "$GITHUB_OUTPUT"
           if [ "$status" -ne 0 ]; then exit "$status"; fi
           test "$modules" != '[]'

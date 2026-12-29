@@ -215,11 +215,14 @@ The `check` script covers vet, unit tests, integration tests, comparison correct
 `test:integration` runs only end-to-end tests. `test:benchmarks` verifies the comparison suites without timing them.
 
 `test:tinygo` builds and runs each package's smoke program in [internal/tinygo](pkg/logger/internal/tinygo) with the
-TinyGo image pinned in the [root configuration](dispat.yaml). TinyGo cannot compile the test suites, so extend the
+upstream image pinned in the [root configuration](dispat.yaml). `test:tinygo:dispat` runs the same programs
+with [Dispat's TinyGo fork](.github/Dockerfile.tinygo) using Docker Buildx. Keep its version and Linux
+checksums in sync with Dispat's Aqua configuration. TinyGo cannot compile the test suites, so extend the
 smoke program when a change must hold under TinyGo. The same program runs as an end-to-end test on Go.
 
 ```sh
 dispat exec test:tinygo --for space:pkg --in pkg:logger
+dispat run test:tinygo:dispat --since all
 ```
 
 Keep benchmarks beside the code they measure. Use `b.ReportAllocs()` and retain allocation budgets.
@@ -240,5 +243,7 @@ Report review findings and checks in the conversation or pull request. Keep stan
 
 Maintainers start the [release workflow](.github/workflows/release.yml) from `main`. If Dispat finds releasable changes,
 the same test workflow runs every suite with `--since all`. All suites must pass before release.
-Dispat runs unit and integration stages in parallel, builds, then pushes module tags of the form `pkg/<name>/v<version>`.
-The final job fetches each pushed version into a clean consumer module and builds it.
+Dispat runs each releasing module's unit and integration stages in parallel and builds it with `GOWORK=off`.
+The publish stage writes the changelog, commits the module and pushes its `pkg/<name>/v<version>` tag
+before dependent modules build. The final job fetches each published version into a clean consumer
+module using the public Go proxy and builds it.

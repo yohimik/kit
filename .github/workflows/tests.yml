@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        script: [vet, 'test:unit', 'test:integration', 'test:benchmarks', 'test:race', 'test:tinygo', build, bench, compare]
+        script: [vet, 'test:unit', 'test:integration', 'test:benchmarks', 'test:race', 'test:tinygo', 'test:tinygo:dispat', build, bench, compare]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
