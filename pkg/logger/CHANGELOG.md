@@ -1,5 +1,14 @@
 # Changelog
 
+## pkg/logger/v1.0.0-rc.3 (2026-12-29)
+
+### Fixes
+
+- avoid field list allocations for disabled Trace and Debug calls ([dacbdb6](https://github.com/yohimik/kit/commit/dacbdb6cb5a3b76425d7dfcf35bc23daf086eec8))
+  Keep the built-in Any encodings and both JSON field orders under test.
+  Use clock rc.2 for standalone builds and tests.
+
+
 ## pkg/logger/v1.0.0-rc.2 (2026-12-25)
 
 ### Features
