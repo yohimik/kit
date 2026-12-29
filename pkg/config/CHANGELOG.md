@@ -1,5 +1,15 @@
 # Changelog
 
+## pkg/config/v1.0.0-rc.3 (2026-12-29)
+
+### Fixes
+
+- print an error built without a cause instead of panicking ([e23a530](https://github.com/yohimik/kit/commit/e23a53076df3dd7ed54f24f8979a59ca65d2804d))
+  KeyError, FileError and RefError dereferenced a nil cause in Error. A
+  helper that rewords a chain and returns nil now prints "no cause was
+  given" in its place.
+
+
 ## pkg/config/v1.0.0-rc.2 (2026-12-26)
 
 ### Features
