@@ -440,6 +440,9 @@ l := config.NewLoader(config.Options{Dependencies: config.Dependencies{Logger: a
 
 Use `WithLogger(ctx, log)` for a per-call logger. An explicit `Dependencies.Logger` takes precedence.
 The loader checks `Enabled` before building fields or measuring load duration.
+Loader and watcher events use only `KindString`, `KindInt`, `KindBool` and `KindError`.
+`config.Any` remains available for caller-defined fields. An adapter that also handles
+these fields can read `KindAny` through `Field.Value()`.
 
 `Dependencies.Clock` accepts a [Kit clock](../clock) and defaults to `clock.System`. The loader also
 passes this clock to a [cgroup shell](#stop-detached-jobs-on-linux) without its own clock. The duration in

@@ -148,13 +148,27 @@ func (l *Logger) log(level Level, message string, fields []Field) {
 	l.opts.Dependencies.Backend.Log(level, message, fields...)
 }
 
-// Trace records one operation. Go builds the field list before the call, so
-// on a hot path call it inside if IsEnabled(LevelTrace). Lazy defers one
-// value and does not replace that guard.
-func (l *Logger) Trace(message string, fields ...Field) { l.Log(LevelTrace, message, fields...) }
+// Trace records one operation. Guard expensive arguments with IsEnabled(LevelTrace).
+func (l *Logger) Trace(message string, fields ...Field) { l.logDetail(LevelTrace, message, fields) }
 
-// Debug records a decision. Guard it with IsEnabled(LevelDebug) on a hot path, as with Trace.
-func (l *Logger) Debug(message string, fields ...Field) { l.Log(LevelDebug, message, fields...) }
+// Debug records a decision. Guard expensive arguments with IsEnabled(LevelDebug).
+func (l *Logger) Debug(message string, fields ...Field) { l.logDetail(LevelDebug, message, fields) }
+
+// Passing the variadic slice to an interface makes it escape even when the
+// level is disabled. Give the backend its own slice after the level check.
+func (l *Logger) logDetail(level Level, message string, fields []Field) {
+	if !l.IsEnabled(level) {
+		return
+	}
+	event := l.fields
+	if len(fields) != noFields {
+		event = slices.Concat(l.fields, fields)
+		for i := len(l.fields); i < len(event); i++ {
+			event[i].Value = buildLazyValue(event[i].Value)
+		}
+	}
+	l.opts.Dependencies.Backend.Log(level, message, event...)
+}
 
 // Info records an outcome.
 func (l *Logger) Info(message string, fields ...Field) { l.Log(LevelInfo, message, fields...) }

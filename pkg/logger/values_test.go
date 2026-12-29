@@ -15,6 +15,39 @@ type region struct{ name string }
 
 func (r region) String() string { return "region(" + r.name + ")" }
 
+type stringFixture struct{ Value string }
+
+func (s stringFixture) String() string { return "string " + s.Value }
+
+func TestEndToEndAnyUsesDynamicType(t *testing.T) {
+	fields := []logger.Field{
+		logger.Any("bytes", []byte("AB")),
+		logger.Any("duration", 1500*time.Microsecond),
+		logger.Any("stringer", stringFixture{Value: "fixture"}),
+		logger.Any("failure", errors.New("fixture failure")),
+	}
+	for _, test := range []struct {
+		name     string
+		settings logger.Settings
+		want     string
+	}{
+		{"JSON", logger.Settings{},
+			`{"level":"info","time":"2026-01-02T03:04:05Z","message":"probe","bytes":"AB","duration":1.5,"stringer":"string fixture","failure":"fixture failure"}`},
+		{"fields first", logger.Settings{AreFieldsFirst: true},
+			`{"level":"info","bytes":"AB","duration":1.5,"stringer":"string fixture","failure":"fixture failure","time":"2026-01-02T03:04:05Z","message":"probe"}`},
+		{"text", logger.Settings{Format: logger.FormatText},
+			`time=2026-01-02T03:04:05.000Z level=info message=probe bytes="AB" duration=1.5ms stringer="string fixture" failure="fixture failure"`},
+		{"pretty", logger.Settings{Format: logger.FormatPretty},
+			`03:04:05 INF probe bytes=AB duration=1.5 failure="fixture failure" stringer="string fixture"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := writeEvent(t, test.settings, "probe", fields...); got != test.want+"\n" {
+				t.Fatalf("wrote %q, want %q", got, test.want+"\n")
+			}
+		})
+	}
+}
+
 func writeEvent(t *testing.T, settings logger.Settings, message string, fields ...logger.Field) string {
 	t.Helper()
 	var output bytes.Buffer

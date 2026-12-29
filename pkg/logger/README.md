@@ -41,11 +41,12 @@ log.Debug("plan ready", logger.Lazy("plan", func() any { return plan.Describe() 
 
 - A disabled level never calls the function. An enabled event calls it once, before the backend, transform and formatter.
 - `With` calls the function at once and keeps the result for every event of the child.
-- The guard costs nothing for a disabled level. `Lazy` allocates its closure when the closure captures variables.
-  `BenchmarkDisabledField` compares an eager field, the guard and `Lazy`.
-- On a hot path, put every `Trace` and `Debug` call inside the guard. Go builds the field list and boxes each
-  value before the call, so a disabled call with a few fields still allocates. `Lazy` defers one value and
-  does not replace the guard.
+- Disabled `Trace` and `Debug` calls on a `*Logger` allocate no field list. An enabled call with fields
+  copies them for the backend. Use `Log` to pass an existing field slice through without that copy
+  when the logger has no inherited fields or lazy values.
+- Keep the guard on hot paths with dynamic values. Boxing a changing integer or string into `any`,
+  formatting a message or creating a capturing closure can still allocate before the call.
+  `Lazy` defers one value. Reuse the function if possible.
 
 ## Log failures
 
@@ -175,8 +176,20 @@ Use `Str`, `Int`, `Int64`, `Uint64`, `Float64`, `Bool`, `Time`, `Duration` and `
   Both return the zero `Field`. A formatter or backend of your own should skip a field whose `IsOmitted()` is true.
 - A backend of your own receives a `Hex` value as `logger.HexBytes` and can call its `String` method.
 - `Stringer` writes the text of a value's `String` method and `Errs` writes a list of error messages.
-  `Any` does the same for those two kinds of value. JSON encodes every other value passed to `Any`,
-  so a struct without exported fields is written as `{}`.
+
+`Any` retains the Go value. JSON and pretty output choose the typed encoder by the value's
+dynamic type. A duration takes precedence over `fmt.Stringer`, as does an error.
+Only unmatched types go to zerolog's `Interface`. Text uses Go's text handler.
+These are the field values with default settings and color off.
+
+| Value passed to `Any` | JSON | Text | Pretty |
+| --- | --- | --- | --- |
+| `[]byte("AB")` | `"AB"` | `"AB"` | `AB` |
+| `1500 * time.Microsecond` | `1.5` | `1.5ms` | `1.5` |
+| Struct whose `String()` returns `"string fixture"` | `"string fixture"` | `"string fixture"` | `"string fixture"` |
+| `errors.New("fixture failure")` | `"fixture failure"` | `"fixture failure"` | `"fixture failure"` |
+
+Both JSON field orders use these encodings. A wrapped backend receives the original values.
 Keep credentials, raw flag values and private error details out of events.
 
 ## Transform or format an event
@@ -220,6 +233,26 @@ and an `Errs` field as `[]error`. Write their text, as you would call `String` o
 Copy fields you need to keep after the call. The [examples](example_test.go) use both a custom backend and the default encoder.
 
 ## Performance
+
+### Disabled calls
+
+`BenchmarkDisabledCalls` and `TestDisabledAllocations` fail if any of these disabled calls allocate.
+The first two build three fields inline with fixed values (`"release"`, `1024` and `false`).
+The last passes a single `Lazy` field with a reusable function.
+
+| Call | Before ns/op | Before B/op | After ns/op | After B/op |
+| --- | ---: | ---: | ---: | ---: |
+| Debug | 39.40 | 96 | 3.86 | 0 |
+| Trace | 39.58 | 96 | 4.03 | 0 |
+| Debug with Lazy | 27.91 | 32 | 3.53 | 0 |
+
+Each call went from one allocation to zero. In `BenchmarkDisabledField`, guarding the expensive
+field took 2.06 ns/op and reusing a lazy function took 3.87 ns/op, both with zero allocations.
+Medians of five runs on an Apple M5, Docker linux/arm64, Go 1.27.5, `-cpu=1 -benchtime=250ms -benchmem`.
+The same calls ran on `0eead52` and with `logger.go` blob `23f0e03`. The allocation check was
+omitted for baseline timing.
+
+### Run benchmarks
 
 Run the package benchmarks and [JSON comparison](benchmarks) from the repository root.
 `BenchmarkBatch` compares immediate output and batches of 64 events with the same fields and `io.Discard`.

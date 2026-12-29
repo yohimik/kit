@@ -18,7 +18,7 @@ func run() error {
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	var lines []string
 	for _, settings := range []logger.Settings{
-		{AreFieldsFirst: true},
+		{AreFieldsFirst: true, Level: logger.LevelDebug},
 		{Format: logger.FormatText},
 		{Format: logger.FormatPretty, IsColorOmitted: true},
 	} {
@@ -31,8 +31,9 @@ func run() error {
 			return err
 		}
 		child := log.With(logger.Str("worker", "api"))
-		child.Debug("hidden", logger.Lazy("dump", func() any { panic("built for a disabled level") }))
+		child.Trace("hidden", logger.Lazy("dump", func() any { panic("built for a disabled level") }))
 		child.Info("done", logger.Int("tries", 2), logger.Err(nil), logger.Strs("tags", []string{"a"}), logger.Hex("id", []byte{0xbe, 0xef}))
+		child.Debug("poll", logger.Any("bytes", []byte("AB")), logger.Lazy("id", func() any { return 7 }))
 		child.Error("failed", logger.Err(errors.New("refused")), logger.Lazy("dump", func() any { return "state" }))
 		if err := log.Flush(); err != nil {
 			return err
@@ -40,6 +41,7 @@ func run() error {
 		lines = append(lines, out.String())
 	}
 	want := `{"level":"info","worker":"api","tries":2,"tags":["a"],"id":"beef","time":"2026-01-02T03:04:05Z","message":"done"}` + "\n"
+	want += `{"level":"debug","worker":"api","bytes":"AB","id":7,"time":"2026-01-02T03:04:05Z","message":"poll"}` + "\n"
 	if !strings.HasPrefix(lines[0], want) {
 		return fmt.Errorf("logger: JSON wrote %q", lines[0])
 	}

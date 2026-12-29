@@ -103,9 +103,9 @@ func Stringer(key string, value fmt.Stringer) Field { return Field{Key: key, Val
 // Errs creates a field listing error messages. The list is retained, not copied.
 func Errs(key string, errs []error) Field { return Field{Key: key, Value: errs} }
 
-// Any creates a field for other values. A value with a String method is
-// written as that text, and a list of errors as their messages. JSON
-// encodes every other value, so a struct without exported fields is empty.
+// Any retains the dynamic type of value. The built-in JSON encoder uses
+// the same rules as typed fields, including Bytes, Duration, NamedErr,
+// Errs and Stringer. Only unmatched types fall back to zerolog.Interface.
 func Any(key string, value any) Field { return Field{Key: key, Value: value} }
 
 // Zerolog allows duplicate keys. Resolve overrides without a map on small events.

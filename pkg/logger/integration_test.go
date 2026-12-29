@@ -563,6 +563,23 @@ func TestEndToEndLazyFields(t *testing.T) {
 	}
 }
 
+func TestEndToEndTraceAndDebugFields(t *testing.T) {
+	var out bytes.Buffer
+	log := newLogger(t, logger.Options{
+		OverrideSettings: logger.Settings{Level: logger.LevelTrace, AreFieldsFirst: true, TimeFormat: "stamp"},
+		Dependencies:     logger.Dependencies{Output: &out},
+	}).With(logger.Str("task", "release"))
+	var calls int
+	fields := []logger.Field{logger.Lazy("id", func() any { calls++; return calls }), logger.Err(nil)}
+	log.Trace("start", fields...)
+	log.Debug("poll", fields...)
+	want := `{"level":"trace","task":"release","id":1,"time":"stamp","message":"start"}` + "\n" +
+		`{"level":"debug","task":"release","id":2,"time":"stamp","message":"poll"}` + "\n"
+	if got := out.String(); got != want {
+		t.Fatalf("wrote %q, want %q", got, want)
+	}
+}
+
 func TestEndToEndFieldsFirst(t *testing.T) {
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
 	for _, test := range []struct {
