@@ -30,7 +30,7 @@ var subscriptions = []struct {
 	{"signal.Notify", subscribeGo},
 }
 
-func TestRepeatedCleanup(t *testing.T) {
+func TestEndToEndRepeatedCleanup(t *testing.T) {
 	for _, tc := range subscriptions {
 		t.Run(tc.name, func(t *testing.T) {
 			first := tc.subscribe(t.Context())
@@ -92,7 +92,7 @@ var listeners = []struct {
 	{"WithCancel", listenContexts},
 }
 
-func TestShutdownStages(t *testing.T) {
+func TestEndToEndShutdownStages(t *testing.T) {
 	for _, tc := range listeners {
 		t.Run(tc.name, func(t *testing.T) {
 			signals := make(chan os.Signal, signalBufferSize)

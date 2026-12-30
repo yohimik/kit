@@ -99,7 +99,7 @@ var groups = []struct {
 	},
 }
 
-func TestReadTime(t *testing.T) {
+func TestEndToEndReadTime(t *testing.T) {
 	for _, group := range groups {
 		for _, source := range group.sources {
 			t.Run(group.name+"/"+source.name, func(t *testing.T) {

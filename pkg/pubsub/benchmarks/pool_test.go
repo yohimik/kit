@@ -55,7 +55,7 @@ func pools(keys []any, list handlers) []poolWorkload {
 	}
 }
 
-func TestPoolDelivery(t *testing.T) {
+func TestEndToEndPoolDelivery(t *testing.T) {
 	failure := errors.New("stop")
 	ctx := t.Context()
 	updated, cancel := context.WithCancel(ctx)

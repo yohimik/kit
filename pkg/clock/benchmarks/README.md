@@ -17,7 +17,7 @@ The direct `time.Now` call shows the cost of reading system time without interfa
 - Frozen clocks start at the Unix epoch. Updates and construction are outside the timed loop.
 
 The [correctness tests](compare_test.go) use virtual time to check the initial value, halfway point and first refresh.
-See the [dependency versions](go.mod).
+See the [current dependency versions](../go.mod).
 
 ## Docker measurements
 
@@ -110,7 +110,7 @@ share one refresh. Creating and closing a cache took six allocations in both ver
 for the mutex and 336 B/op for the sequence counter.
 
 ```sh
-go test ./pkg/clock -run '^$' -bench 'Benchmark(Cached|ParallelCached|ParallelClockx)|BenchmarkNow/Cached' -benchmem -benchtime=250ms -count=6 -cpu=10
+go -C pkg/clock test -run '^$' -bench 'Benchmark(Cached|ParallelCached|ParallelClockx)|BenchmarkNow/Cached' -benchmem -benchtime=250ms -count=6 -cpu=10
 ```
 
 ## Exact reads over a longer interval

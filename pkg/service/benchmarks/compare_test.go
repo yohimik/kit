@@ -29,7 +29,7 @@ var lifetimes = []struct {
 	{"Context", namedContext, func(ctx context.Context) string { return ctx.Value(nameKey{}).(string) }},
 }
 
-func TestNamedLifetime(t *testing.T) {
+func TestEndToEndNamedLifetime(t *testing.T) {
 	for _, lifetime := range lifetimes {
 		t.Run(lifetime.name, func(t *testing.T) {
 			ctx, stop := lifetime.start(t.Context())

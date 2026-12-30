@@ -14,7 +14,7 @@ Each iteration of `BenchmarkJSONToStruct` starts with a fresh loader, reads an i
 Five 250 ms runs per implementation with Go 1.26.12 on Linux arm64 under Docker Desktop on an Apple M5.
 The range shows the lowest and highest time per operation across those runs.
 The measured Git blobs were `3ce166d` for [refs.go](../refs.go) and `36b9038` for the [fixture](compare_test.go).
-See the [dependency versions](go.mod).
+See the [current dependency versions](../go.mod).
 
 | Implementation | Median ns/op | Range (ns/op) | Bytes/op | Allocations/op |
 | --- | ---: | ---: | ---: | ---: |

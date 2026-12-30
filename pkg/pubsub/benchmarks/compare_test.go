@@ -73,7 +73,7 @@ func events(list handlers) []workload {
 	}
 }
 
-func TestDispatch(t *testing.T) {
+func TestEndToEndDispatch(t *testing.T) {
 	var calls []int
 	ctx := t.Context()
 	record := func(n int) pubsub.HandlerFunc {

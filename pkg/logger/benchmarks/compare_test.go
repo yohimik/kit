@@ -44,7 +44,7 @@ var encoders = []struct {
 	{"Zerolog", directEvent},
 }
 
-func TestJSONEvent(t *testing.T) {
+func TestEndToEndJSONEvent(t *testing.T) {
 	for _, encoder := range encoders {
 		t.Run(encoder.name, func(t *testing.T) {
 			var out bytes.Buffer

@@ -272,7 +272,7 @@ numbers. One producer drains ready entries while other producers wait for their 
 A full ring falls back to the recorder mutex. Each call finishes using the encoder's buffer before returning.
 
 ```sh
-go test ./pkg/logger -run '^$' -bench '^BenchmarkRecorderWrite$' -benchmem -benchtime=250ms -count=5 -cpu=10
+go -C pkg/logger test -run '^$' -bench '^BenchmarkRecorderWrite$' -benchmem -benchtime=250ms -count=5 -cpu=10
 ```
 
 The table shows median ns/op over five runs on an Apple M5, macOS arm64, Go 1.27.5.

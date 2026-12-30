@@ -4,8 +4,9 @@ Start with the README for the library you are changing.
 
 ## Running checks
 
-The [Go workspace](go.work) links the modules for local development. Keep each module usable on its own.
-Keep dependencies for comparisons in the related package’s `benchmarks` module.
+Each library is an independent Go module. Use published Kit versions in `go.mod`.
+Run Go commands from the module directory or use `go -C pkg/<name>` from the repository root.
+Keep comparisons in the library’s `benchmarks` test package. Declare its dependencies in the library’s `go.mod`.
 
 Use Docker and Dispat v1.11.0-rc.19, the version pinned in [CI setup](.github/actions/setup-dispat/action.yml).
 Run commands from the repository root. Use `dispat --help` for help. Running bare `dispat` starts a release.
@@ -208,11 +209,10 @@ by the latest commit and their transitive consumers. On a multi-commit push, onl
 
 Run `dispat exec coverage` from the repository root to reproduce the README badge.
 The [coverage workflow](.github/workflows/coverage.yml) runs unit and end-to-end tests across all library modules
-on pushes to `main`. It measures statement coverage in one Go profile, excluding the separate benchmark modules,
-and publishes the SVG to the `badges` branch.
+on pushes to `main`. It combines each module’s statement coverage into one profile and publishes the SVG to the `badges` branch.
 
-The `check` script covers vet, unit tests, integration tests, comparison correctness tests, the race detector and builds.
-`test:integration` runs only end-to-end tests. `test:benchmarks` verifies the comparison suites without timing them.
+The `check` script covers vet, unit tests, integration tests, the race detector and builds.
+`test:integration` runs end-to-end tests, including the correctness checks for benchmark comparisons, without timing them.
 
 `test:tinygo` builds and runs each package's smoke program in [internal/tinygo](pkg/logger/internal/tinygo) with the
 upstream image pinned in the [root configuration](dispat.yaml). `test:tinygo:dispat` runs the same programs
@@ -226,10 +226,12 @@ dispat run test:tinygo:dispat --since all
 ```
 
 Keep benchmarks beside the code they measure. Use `b.ReportAllocs()` and retain allocation budgets.
-Run the package benchmarks and comparisons separately.
+Use `test:benchmarks` for the comparison checks alone. Run `benchmark` to time all benchmarks,
+or use `bench` for library benchmarks and `compare` for comparisons.
 
 ```sh
 dispat exec test:benchmarks --for space:pkg --in pkg:config
+dispat run benchmark --since all
 dispat exec bench --for space:pkg --in pkg:config
 dispat exec compare --for space:pkg --in pkg:flags
 ```
@@ -243,7 +245,7 @@ Report review findings and checks in the conversation or pull request. Keep stan
 
 Maintainers start the [release workflow](.github/workflows/release.yml) from `main`. If Dispat finds releasable changes,
 the same test workflow runs every suite with `--since all`. All suites must pass before release.
-Dispat runs each releasing module's unit and integration stages in parallel and builds it with `GOWORK=off`.
+Dispat runs each releasing module's unit and integration stages in parallel before building it.
 The publish stage writes the changelog, commits the module and pushes its `pkg/<name>/v<version>` tag
 before dependent modules build. The final job fetches each published version into a clean consumer
 module using the public Go proxy and builds it.

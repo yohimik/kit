@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -29,33 +28,22 @@ func readFile(t *testing.T, path string) []byte {
 	return contents
 }
 
+const (
+	configModulePath     = "../.."
+	generatorFixturePath = "cmd/configgen/testdata"
+)
+
 func TestEndToEndGenerate(t *testing.T) {
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
+	module := t.TempDir()
+	if err := os.CopyFS(module, os.DirFS(configModulePath)); err != nil {
 		t.Fatal(err)
 	}
-	root, err := filepath.Abs("../..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	work := filepath.Join(dir, "go.work")
-	workspace := fmt.Sprintf("go 1.25.0\nuse (\n.\n%q\n)\n", filepath.ToSlash(root))
-	// Use the sibling module while testing a coordinated release before tagging.
-	clockDir := filepath.Join(filepath.Dir(root), "clock")
-	if _, err := os.Stat(filepath.Join(clockDir, "go.mod")); err == nil {
-		workspace += fmt.Sprintf("replace github.com/yohimik/kit/pkg/clock => %q\n", filepath.ToSlash(clockDir))
-	}
-	writeFile(t, work, workspace)
-	writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/consumer\ngo 1.25.0\n")
-	for _, name := range []string{"model.go", "server.go", "model_test.go"} {
-		writeFile(t, filepath.Join(dir, name), string(readFile(t, filepath.Join("testdata", name))))
-	}
+	dir := filepath.Join(module, generatorFixturePath)
 	writeFile(t, filepath.Join(dir, "inactive.go"), "//go:build ignore\n\npackage example\ntype Config struct{ Bad chan int }")
 	invoke := func(args ...string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "go", args...)
 		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GOWORK="+work)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("go %v: %v\n%s", args, err, out)
 		}

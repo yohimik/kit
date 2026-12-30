@@ -127,7 +127,7 @@ See the [settings tests](settings_test.go) for name precedence and shared logger
 The [service settings](settings.go) and [logger settings](log_settings.go) declare the keys owned by the service.
 The [generated field map](settings_fields.gen.go) validates the name and logging options. Other application sections
 remain available through `Settings()`. Configuration sources cannot replace injected dependencies.
-After changing the fields or tags, run `go generate ./pkg/service` from the repository root and commit the updated map.
+After changing the fields or tags, run `go -C pkg/service generate .` from the repository root and commit the updated map.
 Applications can build and run the service without running the generator.
 
 ## Use the application's own configuration

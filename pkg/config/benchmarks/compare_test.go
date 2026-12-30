@@ -65,7 +65,7 @@ func loadViper(_ context.Context, dst *app) error {
 
 var loaders = map[string]func(context.Context, *app) error{"Kit": loadKit, "Koanf": loadKoanf, "Viper": loadViper}
 
-func TestSameConfig(t *testing.T) {
+func TestEndToEndSameConfig(t *testing.T) {
 	for name, load := range loaders {
 		var dst app
 		if err := load(t.Context(), &dst); err != nil {

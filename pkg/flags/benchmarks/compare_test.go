@@ -76,7 +76,7 @@ func parsePflag(args []string) (map[string]any, error) {
 var parsers = map[string]func([]string) (map[string]any, error){"Kit": parseKit, "flag": parseStd, "pflag": parsePflag}
 var args = []string{"--log-level=debug", "--port=8080", "--debug=false"}
 
-func TestSameOverrides(t *testing.T) {
+func TestEndToEndSameOverrides(t *testing.T) {
 	for name, parse := range parsers {
 		ov, err := parse(args)
 		if err != nil {
@@ -112,7 +112,7 @@ func BenchmarkArgsToOverrides(b *testing.B) {
 	}
 }
 
-func TestExplicitFlagsOverrideEnvironment(t *testing.T) {
+func TestEndToEndExplicitFlagsOverrideEnvironment(t *testing.T) {
 	input := []string{"--concurrency", "4,2", "--log-level=debug"}
 	fs := pflag.NewFlagSet("cli", pflag.ContinueOnError)
 	fs.IntSlice("concurrency", nil, "")

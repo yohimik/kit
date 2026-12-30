@@ -13,7 +13,7 @@ The [flags module](../flags) provides a long-option parser and a pflag adapter.
 go get github.com/yohimik/kit/pkg/config
 ```
 
-Go 1.25 or later.
+Go 1.26 or later.
 
 ## Use
 
@@ -514,8 +514,8 @@ use `setsid`. Run these commands on the delegated host from the repository root.
 
 ```sh
 export KIT_TEST_CGROUP_PARENT=/sys/fs/cgroup/my-service/conditions
-go test -race -count=1 -run '^TestEndToEndCgroup' ./pkg/config
-go test -run '^$' -bench '^Benchmark((Cgroup)?ShellCondition|CgroupBackgroundJob)$' -benchmem -count=5 ./pkg/config
+go -C pkg/config test -race -count=1 -run '^TestEndToEndCgroup'
+go -C pkg/config test -run '^$' -bench '^Benchmark((Cgroup)?ShellCondition|CgroupBackgroundJob)$' -benchmem -count=5
 ```
 
 Without that variable, the tests that require delegation and both cgroup benchmarks skip.

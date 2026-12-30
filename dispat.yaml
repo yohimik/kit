@@ -18,16 +18,17 @@ scripts:
     set -eu
     temp=$(mktemp -d)
     trap 'rm -rf "$temp"' EXIT
-    set --
+    printf 'mode: set\n' > "$temp/coverage.out"
     for module in pkg/*/go.mod; do
-      set -- "$@" "./${module%/go.mod}/..."
+      go -C "${module%/go.mod}" test -mod=readonly -covermode=set -coverpkg=./... -coverprofile="$temp/module.out" ./...
+      sed -e '1d' -e 's|^github\.com/yohimik/kit/|./|' "$temp/module.out" >> "$temp/coverage.out"
     done
-    go test -mod=readonly -coverpkg=github.com/yohimik/kit/pkg/... -coverprofile="$temp/coverage.out" "$@"
     go tool cover -func="$temp/coverage.out" > "$temp/report"
     tail -n 1 "$temp/report"
 
 dependencies:
   config: clock
+  flags: config
   graceful: pubsub
   logger: clock
   service: [clock, config, flags, graceful, logger, pubsub]

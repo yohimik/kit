@@ -15,8 +15,7 @@ RUN set -eu; \
     rm tinygo.tar.gz
 
 WORKDIR /kit
-COPY go.work go.work.sum ./
-COPY pkg ./pkg
 ARG MODULE
+COPY pkg/${MODULE}/ ./
 RUN --mount=type=cache,target=/root/.cache --mount=type=cache,target=/go/pkg/mod \
-    /usr/local/tinygo/bin/tinygo run "./pkg/$MODULE/internal/tinygo"
+    /usr/local/tinygo/bin/tinygo run ./internal/tinygo
