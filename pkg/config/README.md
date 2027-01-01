@@ -496,8 +496,7 @@ Run the allocation checks, module benchmarks and comparisons from the repository
 
 ```sh
 dispat exec test:unit --for space:pkg --in pkg:config
-dispat exec bench --for space:pkg --in pkg:config
-dispat exec compare --for space:pkg --in pkg:config
+dispat exec test:benchmark --for space:pkg --in pkg:config
 ```
 
 The fixtures use in-memory files except for directory discovery and writes.

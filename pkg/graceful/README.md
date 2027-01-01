@@ -142,6 +142,5 @@ See the [callback tests](callback_test.go) and [signal tests](integration_test.g
 Run the shutdown benchmark and [subscription comparison](benchmarks) from the repository root.
 
 ```sh
-dispat exec bench --for space:pkg --in pkg:graceful
-dispat exec compare --for space:pkg --in pkg:graceful
+dispat exec test:benchmark --for space:pkg --in pkg:graceful
 ```

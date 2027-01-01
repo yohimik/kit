@@ -105,8 +105,7 @@ For example, `--concurrency 4,2` sets the integer list to `[4, 2]`. Omitting `--
 Run the parsing and binding benchmarks from the repository root.
 
 ```sh
-dispat exec bench --for space:pkg --in pkg:flags
-dispat exec compare --for space:pkg --in pkg:flags
+dispat exec test:benchmark --for space:pkg --in pkg:flags
 ```
 
 The [comparison suite](benchmarks) measures command-line parsing and override construction against Go's flag and pflag.

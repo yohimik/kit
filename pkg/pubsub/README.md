@@ -142,6 +142,5 @@ know which handler list to run.
 Run the package benchmarks and [dispatch comparisons](benchmarks) from the repository root.
 
 ```sh
-dispat exec bench --for space:pkg --in pkg:pubsub
-dispat exec compare --for space:pkg --in pkg:pubsub
+dispat exec test:benchmark --for space:pkg --in pkg:pubsub
 ```

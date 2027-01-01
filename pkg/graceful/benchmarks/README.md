@@ -3,9 +3,8 @@
 From the repository root, verify cleanup and shutdown order, then time both workloads in Docker.
 
 ```sh
-dispat exec test:benchmarks --for space:pkg --in pkg:graceful
-dispat exec compare --for space:pkg --in pkg:graceful
-dispat exec bench --for space:pkg --in pkg:graceful
+dispat exec test:integration --for space:pkg --in pkg:graceful
+dispat exec test:benchmark --for space:pkg --in pkg:graceful -- -benchtime=250ms -count=5
 ```
 
 Each iteration of `BenchmarkSubscribeAndStop` registers for `os.Interrupt` and `syscall.SIGTERM` with a two-entry buffer and immediately unregisters.

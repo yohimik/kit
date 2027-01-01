@@ -260,8 +260,7 @@ Run the package benchmarks and [JSON comparison](benchmarks) from the repository
 Use a representative writer to measure the cost of output in your application.
 
 ```sh
-dispat exec bench --for space:pkg --in pkg:logger
-dispat exec compare --for space:pkg --in pkg:logger
+dispat exec test:benchmark --for space:pkg --in pkg:logger
 ```
 
 ### Compare writer synchronization

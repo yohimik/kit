@@ -3,9 +3,8 @@
 Run the comparison tests and benchmarks from the repository root.
 
 ```sh
-dispat exec test:benchmarks --for space:pkg --in pkg:pubsub
-dispat exec compare --for space:pkg --in pkg:pubsub
-dispat exec bench --for space:pkg --in pkg:pubsub
+dispat exec test:integration --for space:pkg --in pkg:pubsub
+dispat exec test:benchmark --for space:pkg --in pkg:pubsub -- -benchtime=250ms -count=5
 ```
 
 ## Trigger an event

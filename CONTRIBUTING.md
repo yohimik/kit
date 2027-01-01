@@ -8,19 +8,23 @@ Each library is an independent Go module. Use published Kit versions in `go.mod`
 Run Go commands from the module directory or use `go -C pkg/<name>` from the repository root.
 Keep comparisons in the library’s `benchmarks` test package. Declare its dependencies in the library’s `go.mod`.
 
-Use Docker and Dispat v1.11.0-rc.19, the version pinned in [CI setup](.github/actions/setup-dispat/action.yml).
+Use Docker and a Dispat build that supports named script groups, such as
+[revision 8c9041d1d](https://github.com/yohimik/dispat/tree/8c9041d1d3383a2127c4155999f301ba9eb8b5ba).
+The [CI setup](.github/actions/setup-dispat/action.yml) still pins v1.11.0-rc.23, which cannot load this configuration.
 Run commands from the repository root. Use `dispat --help` for help. Running bare `dispat` starts a release.
 
 ```sh
-# Check packages affected by the latest commit and their consumers.
-dispat run check --since HEAD~1 --consumers
+# Run all five checks for packages with pending changes.
+dispat run test
 
-# Check every package in a checkout with Git history.
-dispat run check --since all
+# Run all five checks for packages affected by the latest commit and their consumers.
+dispat run test --since HEAD~1 --consumers --ignore-order
 
-# Check an individual package or run a single suite.
-dispat exec check --for space:pkg --in pkg:config
-dispat exec check --for space:pkg --in pkg:flags
+# Run all five checks for every package in a checkout with Git history.
+dispat run test --since all --ignore-order
+
+# Run a single check in one package.
+dispat exec test:vet --for space:pkg --in pkg:config
 dispat exec test:race --for space:pkg --in pkg:config
 ```
 
@@ -204,14 +208,17 @@ the rename.
 Add a regression test for each fix. Exercise success, failure and cancellation where applicable. Keep fixtures and expected results easy to compare.
 Use `TestEndToEnd` as the prefix for integration tests.
 The [test workflow](.github/workflows/tests.yml) runs one parallel job per suite.
-On pushes and pull requests, `dispat run <script> --since HEAD~1 --consumers` selects packages affected
-by the latest commit and their transitive consumers. On a multi-commit push, only the tip commit determines selection.
+On pushes and pull requests, `--since HEAD~1 --consumers` selects packages affected by the latest commit
+and their transitive consumers. On a multi-commit push, only the tip commit determines selection.
+Each suite uses `--ignore-order` to run selected packages concurrently up to the configured limit.
+Checks use published Go modules, so they can start without waiting for other packages to finish.
 
 Run `dispat exec coverage` from the repository root to reproduce the README badge.
 The [coverage workflow](.github/workflows/coverage.yml) runs unit and end-to-end tests across all library modules
 on pushes to `main`. It combines each module’s statement coverage into one profile and publishes the SVG to the `badges` branch.
 
-The `check` script covers vet, unit tests, integration tests, the race detector and builds.
+The `test` script group runs `test:vet`, `test:unit`, `test:integration`, `test:race` and `build` in parallel.
+Use `dispat run` or `dispat exec` with an individual script name to run a single check.
 `test:integration` runs end-to-end tests, including the correctness checks for benchmark comparisons, without timing them.
 
 `test:tinygo` builds and runs each package's smoke program in [internal/tinygo](pkg/logger/internal/tinygo) with the
@@ -222,18 +229,16 @@ smoke program when a change must hold under TinyGo. The same program runs as an 
 
 ```sh
 dispat exec test:tinygo --for space:pkg --in pkg:logger
-dispat run test:tinygo:dispat --since all
+dispat run test:tinygo:dispat --since all --ignore-order
 ```
 
 Keep benchmarks beside the code they measure. Use `b.ReportAllocs()` and retain allocation budgets.
-Use `test:benchmarks` for the comparison checks alone. Run `benchmark` to time all benchmarks,
-or use `bench` for library benchmarks and `compare` for comparisons.
+Use `test:integration` to check comparison results and `test:benchmark` to time both library and comparison
+benchmarks in Docker. Pass Go benchmark flags after `--` to adjust the sampling time or repetition count.
 
 ```sh
-dispat exec test:benchmarks --for space:pkg --in pkg:config
-dispat run benchmark --since all
-dispat exec bench --for space:pkg --in pkg:config
-dispat exec compare --for space:pkg --in pkg:flags
+dispat run test:benchmark --since all
+dispat exec test:benchmark --for space:pkg --in pkg:config -- -benchtime=250ms -count=5
 ```
 
 Support speed or allocation claims with before-and-after measurements. Record the revisions, inputs, Go version, hardware and benchmark settings. Use identical workloads and report time and allocations per operation.
@@ -245,7 +250,7 @@ Report review findings and checks in the conversation or pull request. Keep stan
 
 Maintainers start the [release workflow](.github/workflows/release.yml) from `main`. If Dispat finds releasable changes,
 the same test workflow runs every suite with `--since all`. All suites must pass before release.
-Dispat runs each releasing module's unit and integration stages in parallel before building it.
+For each releasing module, `flow.test` runs the same `test` group. All five checks must pass before publication.
 The publish stage writes the changelog, commits the module and pushes its `pkg/<name>/v<version>` tag
 before dependent modules build. The final job fetches each published version into a clean consumer
 module using the public Go proxy and builds it.

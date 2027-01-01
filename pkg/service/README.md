@@ -240,6 +240,5 @@ See the [integration tests](integration_test.go) for a complete file load and an
 Run the package benchmarks and [context comparison](benchmarks) from the repository root.
 
 ```sh
-dispat exec bench --for space:pkg --in pkg:service
-dispat exec compare --for space:pkg --in pkg:service
+dispat exec test:benchmark --for space:pkg --in pkg:service
 ```

@@ -3,9 +3,8 @@
 From the repository root, verify the timestamps, then time the reads in Docker.
 
 ```sh
-dispat exec test:benchmarks --for space:pkg --in pkg:clock
-dispat exec compare --for space:pkg --in pkg:clock
-dispat exec bench --for space:pkg --in pkg:clock -- -benchtime=250ms -count=5
+dispat exec test:integration --for space:pkg --in pkg:clock
+dispat exec test:benchmark --for space:pkg --in pkg:clock -- -benchtime=250ms -count=5
 ```
 
 Each iteration of `BenchmarkNow` reads one `time.Time`. The library calls go through the same `clock.Clockx` interface.
@@ -120,7 +119,7 @@ The following exact-read measurements predate the change to cache refresh. The s
 Repeat the exact-read comparison with ten 500 ms runs per implementation.
 
 ```sh
-dispat exec compare --for space:pkg --in pkg:clock -- -bench='^BenchmarkNow$/^Exact$' -benchtime=500ms -count=10
+dispat exec test:benchmark --for space:pkg --in pkg:clock -- -bench='^BenchmarkNow$/^Exact$' -benchtime=500ms -count=10
 ```
 
 | Implementation | Median ns/op | Range (ns/op) | Bytes/op | Allocations/op |

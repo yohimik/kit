@@ -130,6 +130,5 @@ cover simultaneous expirations and timestamps outside the packed range. The [all
 advances virtual time to exercise the timer and the first read after each expiry.
 
 ```sh
-dispat exec bench --for space:pkg --in pkg:clock
-dispat exec compare --for space:pkg --in pkg:clock
+dispat exec test:benchmark --for space:pkg --in pkg:clock
 ```

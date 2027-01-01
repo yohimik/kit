@@ -3,8 +3,8 @@
 From the repository root, verify that the implementations agree, then time them separately in Docker.
 
 ```sh
-dispat exec test:benchmarks --for space:pkg --in pkg:flags
-dispat exec compare --for space:pkg --in pkg:flags
+dispat exec test:integration --for space:pkg --in pkg:flags
+dispat exec test:benchmark --for space:pkg --in pkg:flags -- -benchtime=250ms -count=5
 ```
 
 Each iteration of `BenchmarkArgsToOverrides` declares four options, parses `--log-level=debug --port=8080 --debug=false`, and returns a map of explicitly set options. Go's flag uses `Visit` and pflag uses Kit's adapter. The tests verify equal config values outside the timed loop.

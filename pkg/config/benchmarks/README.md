@@ -3,8 +3,8 @@
 From the repository root, verify that the implementations agree, then time them separately in Docker.
 
 ```sh
-dispat exec test:benchmarks --for space:pkg --in pkg:config
-dispat exec compare --for space:pkg --in pkg:config
+dispat exec test:integration --for space:pkg --in pkg:config
+dispat exec test:benchmark --for space:pkg --in pkg:config -- -benchtime=250ms -count=5
 ```
 
 Each iteration of `BenchmarkJSONToStruct` starts with a fresh loader, reads an in-memory JSON document with a string, a boolean, a list and a nested server object, and decodes it into a Go struct. The test verifies all three implementations produce the same values.

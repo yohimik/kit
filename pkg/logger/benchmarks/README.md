@@ -7,6 +7,6 @@ decodes both records and checks each value. Construction and field setup happen 
 Run from the repository root.
 
 ```sh
-dispat exec test:benchmarks --for space:pkg --in pkg:logger
-dispat exec compare --for space:pkg --in pkg:logger
+dispat exec test:integration --for space:pkg --in pkg:logger
+dispat exec test:benchmark --for space:pkg --in pkg:logger -- -benchtime=250ms -count=5
 ```

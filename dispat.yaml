@@ -2,7 +2,6 @@ runtime:
   type: docker
   image: golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
 
-# TinyGo cannot compile the test suites, so each package has a smoke program for it.
 runtimes:
   scripts:
     test:tinygo:
@@ -25,13 +24,6 @@ scripts:
     done
     go tool cover -func="$temp/coverage.out" > "$temp/report"
     tail -n 1 "$temp/report"
-
-dependencies:
-  config: clock
-  flags: config
-  graceful: pubsub
-  logger: clock
-  service: [clock, config, flags, graceful, logger, pubsub]
 
 concurrency: [0, 1]
 
